@@ -4,7 +4,8 @@ import { auditLogs, mediaAssets } from '../../db/schema';
 import { withTenantContext } from '../../db/tenant-context';
 import { resolveAuthContext } from '../../middleware/auth';
 import { hasPermission } from '../rbac/policy';
-import { validateMediaUpload } from './validator';
+import { MAX_UPLOAD_BYTES, validateMediaUpload } from './validator';
+import { storeMediaObject } from './storage';
 
 export const mediaRoutes = new Elysia({ prefix: '/api/v1/media' }).post(
   '/upload',
@@ -41,6 +42,15 @@ export const mediaRoutes = new Elysia({ prefix: '/api/v1/media' }).post(
       };
     }
 
+    if (file.size > MAX_UPLOAD_BYTES) {
+      set.status = 413;
+      return {
+        success: false as const,
+        error: { code: 'PAYLOAD_TOO_LARGE', message: 'File exceeds 10 MB limit' },
+        meta: { requestId },
+      };
+    }
+
     const bytes = new Uint8Array(await file.arrayBuffer());
     const validation = validateMediaUpload(bytes);
     if (!validation.valid) {
@@ -53,6 +63,7 @@ export const mediaRoutes = new Elysia({ prefix: '/api/v1/media' }).post(
     }
 
     const storageKey = `${ctx.organizationId}/${crypto.randomUUID()}`;
+    await storeMediaObject(storageKey, bytes, validation.mime);
 
     await withTenantContext(db, ctx.organizationId, async (tx) => {
       await tx.insert(mediaAssets).values({

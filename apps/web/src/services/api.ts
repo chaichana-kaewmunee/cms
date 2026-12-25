@@ -44,6 +44,8 @@ export interface AuditLogRow {
 }
 
 export const cmsApi = {
+  listOrganizations: () =>
+    apiFetch<Array<{ id: string; name: string; slug: string }>>('/api/v1/organizations', DEFAULT_ORG_ID),
   listContentTypes: (orgId: string) =>
     apiFetch<Array<{ id: string; name: string }>>('/api/v1/contents/types', orgId),
   listContents: (orgId: string) => apiFetch<ContentSummary[]>('/api/v1/contents', orgId),

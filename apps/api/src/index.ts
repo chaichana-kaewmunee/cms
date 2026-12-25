@@ -10,6 +10,7 @@ import { apiKeyRoutes } from './modules/api-keys/routes';
 import { auditRoutes } from './modules/audit/routes';
 import { publicSeoRoutes } from './modules/seo/routes';
 import { mediaRoutes } from './modules/media/routes';
+import { organizationRoutes } from './modules/organizations/routes';
 
 export const app = new Elysia()
   .use(securityHeaders)
@@ -40,6 +41,7 @@ export const app = new Elysia()
   .use(auditRoutes)
   .use(publicSeoRoutes)
   .use(mediaRoutes)
+  .use(organizationRoutes)
   .get(
     '/api/v1/health',
     () => ({

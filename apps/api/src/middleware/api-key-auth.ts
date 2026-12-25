@@ -1,6 +1,5 @@
-import { and, eq, gt, isNull, or } from 'drizzle-orm';
+import { sql } from 'drizzle-orm';
 import { db } from '../db';
-import { apiKeys } from '../db/schema';
 import { hashToken } from '../security/crypto';
 import { hasApiKeyScope, type ApiKeyScope } from '../modules/api-keys/service';
 
@@ -11,8 +10,8 @@ export interface ApiKeyContext {
 }
 
 /**
- * Verifies `Authorization: Bearer scms_live_*` against `api_keys`.
- * Fails closed if missing, invalid, expired, revoked, or lacking required scope.
+ * Verifies `Authorization: Bearer scms_live_*` via SECURITY DEFINER function
+ * so it works safely under FORCE ROW LEVEL SECURITY for `cms_app`.
  */
 export async function resolveApiKeyContext(
   headers: Record<string, string | undefined>,
@@ -29,31 +28,21 @@ export async function resolveApiKeyContext(
   }
 
   const keyHash = hashToken(rawKey);
-  const now = new Date();
+  const rows = await db.execute(
+    sql`SELECT id, organization_id, scopes_json FROM lookup_api_key_by_hash(${keyHash})`
+  );
 
-  const [keyRow] = await db
-    .select({
-      id: apiKeys.id,
-      organizationId: apiKeys.organizationId,
-      scopesJson: apiKeys.scopesJson,
-    })
-    .from(apiKeys)
-    .where(
-      and(
-        eq(apiKeys.keyHash, keyHash),
-        isNull(apiKeys.revokedAt),
-        or(isNull(apiKeys.expiresAt), gt(apiKeys.expiresAt, now))
-      )
-    )
-    .limit(1);
+  const keyRow = rows[0] as
+    | { id: string; organization_id: string; scopes_json: string[] }
+    | undefined;
 
-  if (!keyRow || !hasApiKeyScope(keyRow.scopesJson, requiredScope)) {
+  if (!keyRow || !hasApiKeyScope(keyRow.scopes_json, requiredScope)) {
     return null;
   }
 
   return {
     apiKeyId: keyRow.id,
-    organizationId: keyRow.organizationId,
-    scopes: keyRow.scopesJson,
+    organizationId: keyRow.organization_id,
+    scopes: keyRow.scopes_json,
   };
 }

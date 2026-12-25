@@ -2,8 +2,9 @@ import { Elysia } from 'elysia';
 import { and, eq } from 'drizzle-orm';
 import { db } from '../../db';
 import { withTenantContext } from '../../db/tenant-context';
-import { contentLocalizations, contents, seoMetadata } from '../../db/schema';
+import { contentLocalizations, contentRevisions, contents, seoMetadata } from '../../db/schema';
 import { buildSitemapXml, isValidLocaleCode } from './validator';
+import { resolveApiKeyContext } from '../../middleware/api-key-auth';
 
 export const publicSeoRoutes = new Elysia({ prefix: '/api/v1/public' })
   .get(
@@ -60,7 +61,17 @@ export const publicSeoRoutes = new Elysia({ prefix: '/api/v1/public' })
         )
         .limit(1);
 
-      return { localization: loc.content_localizations, seo: seo ?? null };
+      let document: unknown = null;
+      if (loc.contents.currentRevisionId) {
+        const [rev] = await tx
+          .select({ documentJson: contentRevisions.documentJson })
+          .from(contentRevisions)
+          .where(eq(contentRevisions.id, loc.contents.currentRevisionId))
+          .limit(1);
+        document = rev?.documentJson ?? null;
+      }
+
+      return { localization: loc.content_localizations, seo: seo ?? null, document };
     });
 
     if (!result) {

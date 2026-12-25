@@ -22,7 +22,8 @@ function pathToSection(path: string): NavSection {
 export function App() {
   const auth = useAuth();
   const [path, setPath] = useState<string>(() => window.location.pathname);
-  const [orgId] = useState(DEFAULT_ORG_ID);
+  const [orgId, setOrgId] = useState(DEFAULT_ORG_ID);
+  const [orgs, setOrgs] = useState<Array<{ id: string; name: string; slug: string }>>([]);
   const [notice, setNotice] = useState<string | null>(null);
   const [contents, setContents] = useState<ContentSummary[]>([]);
   const [contentTypeId, setContentTypeId] = useState<string>(DEFAULT_ORG_ID);
@@ -55,6 +56,11 @@ export function App() {
 
   useEffect(() => {
     if (auth.status !== 'authenticated') return;
+    void cmsApi.listOrganizations().then((res) => {
+      if (res.ok && res.data.length > 0) {
+        setOrgs(res.data);
+      }
+    });
     if (section === 'content' || section === 'workflow') {
       void cmsApi.listContentTypes(orgId).then((res) => {
         if (res.ok && res.data[0]) setContentTypeId(res.data[0].id);
@@ -80,7 +86,31 @@ export function App() {
           <div className="cms-brand">Secure CMS</div>
           <div className="cms-org-box">
             <div style={{ fontSize: '0.75rem', color: '#94a3b8' }}>Organization</div>
-            <div style={{ fontWeight: 600, marginTop: 2 }}>Acme Editorial</div>
+            <select
+              aria-label="Organization"
+              value={orgId}
+              onChange={(e) => setOrgId(e.target.value)}
+              style={{
+                width: '100%',
+                marginTop: 4,
+                background: 'transparent',
+                color: '#ffffff',
+                border: 'none',
+                fontWeight: 600,
+              }}
+            >
+              {orgs.length === 0 ? (
+                <option value={orgId} style={{ color: '#0f172a' }}>
+                  Acme Editorial
+                </option>
+              ) : (
+                orgs.map((o) => (
+                  <option key={o.id} value={o.id} style={{ color: '#0f172a' }}>
+                    {o.name}
+                  </option>
+                ))
+              )}
+            </select>
           </div>
           <nav className="cms-nav" aria-label="Primary">
             <button

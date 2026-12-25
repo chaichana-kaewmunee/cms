@@ -181,6 +181,14 @@ export class ContentService {
         return { ok: false as const, code: 'FORBIDDEN' as const, message: 'Insufficient permissions' };
       }
 
+      if (existing.status === 'in_review' || existing.status === 'approved') {
+        return {
+          ok: false as const,
+          code: 'CONFLICT' as const,
+          message: `Cannot edit content while in ${existing.status} status`,
+        };
+      }
+
       const [latestRev] = await tx
         .select()
         .from(contentRevisions)
@@ -221,6 +229,7 @@ export class ContentService {
         .update(contents)
         .set({
           slug: input.slug ?? existing.slug,
+          status: existing.status === 'published' ? 'draft' : existing.status,
           currentRevisionId: newRev!.id,
           updatedAt: new Date(),
         })

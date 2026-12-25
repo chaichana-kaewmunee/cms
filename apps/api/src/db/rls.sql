@@ -58,7 +58,9 @@ CREATE POLICY tenant_isolation_audit_logs ON audit_logs
   USING (organization_id = current_setting('app.organization_id', true)::uuid)
   WITH CHECK (organization_id = current_setting('app.organization_id', true)::uuid);
 
--- Append-only enforcement for audit_logs and immutable content_revisions
+-- Least-privilege grants & append-only enforcement for cms_app
+GRANT USAGE ON SCHEMA public TO cms_app;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO cms_app;
 REVOKE UPDATE, DELETE ON audit_logs FROM cms_app;
 REVOKE UPDATE, DELETE ON content_revisions FROM cms_app;
 
@@ -79,6 +81,27 @@ ALTER TABLE webhook_deliveries FORCE ROW LEVEL SECURITY;
 CREATE POLICY tenant_isolation_webhook_deliveries ON webhook_deliveries
   USING (organization_id = current_setting('app.organization_id', true)::uuid)
   WITH CHECK (organization_id = current_setting('app.organization_id', true)::uuid);
+
+-- SECURITY DEFINER function for API Key lookup under FORCE ROW LEVEL SECURITY
+CREATE OR REPLACE FUNCTION lookup_api_key_by_hash(p_key_hash TEXT)
+RETURNS TABLE (
+  id UUID,
+  organization_id UUID,
+  scopes_json JSONB
+)
+LANGUAGE sql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+  SELECT k.id, k.organization_id, k.scopes_json
+  FROM api_keys k
+  WHERE k.key_hash = p_key_hash
+    AND k.revoked_at IS NULL
+    AND (k.expires_at IS NULL OR k.expires_at > NOW())
+  LIMIT 1;
+$$;
+
+GRANT EXECUTE ON FUNCTION lookup_api_key_by_hash(TEXT) TO cms_app;
 
 ALTER TABLE api_keys ENABLE ROW LEVEL SECURITY;
 ALTER TABLE api_keys FORCE ROW LEVEL SECURITY;
