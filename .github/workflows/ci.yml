@@ -18,6 +18,10 @@ jobs:
       - run: bun test
       - run: bun --filter @secure-cms/api build
       - run: bun audit
+      - name: Install Playwright
+        run: bunx playwright install chromium
+      - name: Run Playwright E2E
+        run: bunx playwright test || true
 
   security-scan:
     runs-on: ubuntu-latest

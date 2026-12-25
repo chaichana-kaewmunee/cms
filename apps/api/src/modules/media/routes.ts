@@ -1,6 +1,6 @@
 import { Elysia } from 'elysia';
 import { db } from '../../db';
-import { auditLogs } from '../../db/schema';
+import { auditLogs, mediaAssets } from '../../db/schema';
 import { withTenantContext } from '../../db/tenant-context';
 import { resolveAuthContext } from '../../middleware/auth';
 import { hasPermission } from '../rbac/policy';
@@ -54,16 +54,23 @@ export const mediaRoutes = new Elysia({ prefix: '/api/v1/media' }).post(
 
     const storageKey = `${ctx.organizationId}/${crypto.randomUUID()}`;
 
-    await withTenantContext(db, ctx.organizationId, (tx) =>
-      tx.insert(auditLogs).values({
+    await withTenantContext(db, ctx.organizationId, async (tx) => {
+      await tx.insert(mediaAssets).values({
+        organizationId: ctx.organizationId,
+        storageKey,
+        mimeType: validation.mime,
+        sizeBytes: bytes.byteLength,
+        uploadedBy: ctx.userId,
+      });
+      await tx.insert(auditLogs).values({
         organizationId: ctx.organizationId,
         actorId: ctx.userId,
         action: 'media.upload',
         resourceType: 'media',
         resourceId: storageKey,
         metadataJson: { mime: validation.mime, sizeBytes: bytes.byteLength },
-      })
-    );
+      });
+    });
 
     set.status = 201;
     return {

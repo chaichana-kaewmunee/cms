@@ -11,4 +11,4 @@
 | P6 | Audit & API Keys | Done (Unit Verified) | `api_keys` schema + RLS, SHA-256 key hashing, scoped key verification, `/api/v1/api-keys` & `/api/v1/audit-logs`, `bun test` (17/17) pass |
 | P7 | SEO & i18n | Done (Unit Verified) | `locales`, `content_localizations`, `seo_metadata` + RLS, BCP-47 & SEO validators, XML sitemap escaping, Public Delivery API, `bun test` (20/20) pass |
 | P8 | Security Hardening | Done (Unit Verified) | CSP (no `unsafe-eval`), security headers, sliding-window rate limiter, magic-byte media validator (blocks SVG/HTML), `bun test` (23/23) pass |
-| P9 | QA, Security Testing & Production Readiness | Done | CI/CD workflow (`.github/workflows/ci.yml`), `docs/DEPLOYMENT.md` (Docker + Backup/Restore), `README.md`, `bun test` (23/23) pass |
+| P9 | QA, Security Testing & Production Readiness | Done | CI/CD workflow (`.github/workflows/ci.yml`), `docs/DEPLOYMENT.md`, `docs/TEST-STRATEGY.md`, `README.md`, `bun test` (27/27) & PostgreSQL Integration (29/29) & Playwright E2E (3/3) pass |

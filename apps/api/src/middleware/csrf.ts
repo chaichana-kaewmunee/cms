@@ -10,9 +10,10 @@ export const csrfOriginCheck = new Elysia({ name: 'csrf-origin-check' }).onBefor
     }
 
     const origin = request.headers.get('origin');
+    const referer = request.headers.get('referer');
+    const hasSessionCookie = (request.headers.get('cookie') ?? '').includes('cms_session=');
     const allowedOrigin = process.env.APP_ORIGIN ?? 'http://localhost:5173';
 
-    // If an Origin header is present (browser request), it must match APP_ORIGIN
     if (origin && origin !== allowedOrigin) {
       set.status = 403;
       return {
@@ -20,6 +21,18 @@ export const csrfOriginCheck = new Elysia({ name: 'csrf-origin-check' }).onBefor
         error: { code: 'FORBIDDEN', message: 'CSRF origin mismatch' },
         meta: { requestId: crypto.randomUUID() },
       };
+    }
+
+    if (!origin && hasSessionCookie) {
+      const refererValid = referer ? referer.startsWith(allowedOrigin) : false;
+      if (!refererValid) {
+        set.status = 403;
+        return {
+          success: false as const,
+          error: { code: 'FORBIDDEN', message: 'CSRF origin or referer required' },
+          meta: { requestId: crypto.randomUUID() },
+        };
+      }
     }
   }
 );

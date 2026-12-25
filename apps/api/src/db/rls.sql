@@ -58,8 +58,27 @@ CREATE POLICY tenant_isolation_audit_logs ON audit_logs
   USING (organization_id = current_setting('app.organization_id', true)::uuid)
   WITH CHECK (organization_id = current_setting('app.organization_id', true)::uuid);
 
--- Append-only enforcement for audit_logs
+-- Append-only enforcement for audit_logs and immutable content_revisions
 REVOKE UPDATE, DELETE ON audit_logs FROM cms_app;
+REVOKE UPDATE, DELETE ON content_revisions FROM cms_app;
+
+ALTER TABLE media_assets ENABLE ROW LEVEL SECURITY;
+ALTER TABLE media_assets FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation_media_assets ON media_assets
+  USING (organization_id = current_setting('app.organization_id', true)::uuid)
+  WITH CHECK (organization_id = current_setting('app.organization_id', true)::uuid);
+
+ALTER TABLE webhook_endpoints ENABLE ROW LEVEL SECURITY;
+ALTER TABLE webhook_endpoints FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation_webhook_endpoints ON webhook_endpoints
+  USING (organization_id = current_setting('app.organization_id', true)::uuid)
+  WITH CHECK (organization_id = current_setting('app.organization_id', true)::uuid);
+
+ALTER TABLE webhook_deliveries ENABLE ROW LEVEL SECURITY;
+ALTER TABLE webhook_deliveries FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation_webhook_deliveries ON webhook_deliveries
+  USING (organization_id = current_setting('app.organization_id', true)::uuid)
+  WITH CHECK (organization_id = current_setting('app.organization_id', true)::uuid);
 
 ALTER TABLE api_keys ENABLE ROW LEVEL SECURITY;
 ALTER TABLE api_keys FORCE ROW LEVEL SECURITY;

@@ -1,8 +1,8 @@
 import { and, desc, eq } from 'drizzle-orm';
 import { validateBlockDocument, type BlockDocument } from '@secure-cms/shared';
-import type { Database } from '../../db';
+import { db, type Database } from '../../db';
 import { withTenantContext } from '../../db/tenant-context';
-import { contentRevisions, contents } from '../../db/schema';
+import { auditLogs, contentRevisions, contents } from '../../db/schema';
 import { hasPermission, type AuthContext } from '../rbac/policy';
 
 export interface CreateContentInput {
@@ -161,6 +161,7 @@ export class ContentService {
         .where(
           and(eq(contents.id, input.contentId), eq(contents.organizationId, ctx.organizationId))
         )
+        .for('update')
         .limit(1);
 
       if (!existing) {
@@ -220,6 +221,42 @@ export class ContentService {
         ok: true as const,
         data: { id: existing.id, revisionNumber: newRev!.revisionNumber },
       };
+    });
+  }
+
+  async remove(
+    ctx: AuthContext,
+    contentId: string
+  ): Promise<ServiceResult<{ id: string; deleted: true }>> {
+    return withTenantContext(this.db, ctx.organizationId, async (tx) => {
+      const [existing] = await tx
+        .select()
+        .from(contents)
+        .where(and(eq(contents.id, contentId), eq(contents.organizationId, ctx.organizationId)))
+        .limit(1);
+
+      if (!existing) {
+        return { ok: false as const, code: 'NOT_FOUND' as const, message: 'Content not found' };
+      }
+
+      if (!hasPermission(ctx, 'content:delete', existing.createdBy)) {
+        return { ok: false as const, code: 'FORBIDDEN' as const, message: 'Insufficient permissions' };
+      }
+
+      await tx
+        .delete(contents)
+        .where(and(eq(contents.id, existing.id), eq(contents.organizationId, ctx.organizationId)));
+
+      await tx.insert(auditLogs).values({
+        organizationId: ctx.organizationId,
+        actorId: ctx.userId,
+        action: 'content.delete',
+        resourceType: 'content',
+        resourceId: existing.id,
+        metadataJson: { slug: existing.slug },
+      });
+
+      return { ok: true as const, data: { id: existing.id, deleted: true as const } };
     });
   }
 }

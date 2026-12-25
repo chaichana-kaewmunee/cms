@@ -47,6 +47,10 @@ export const cmsApi = {
   listContentTypes: (orgId: string) =>
     apiFetch<Array<{ id: string; name: string }>>('/api/v1/contents/types', orgId),
   listContents: (orgId: string) => apiFetch<ContentSummary[]>('/api/v1/contents', orgId),
+  deleteContent: (orgId: string, id: string) =>
+    apiFetch<{ id: string; deleted: boolean }>(`/api/v1/contents/${id}`, orgId, {
+      method: 'DELETE',
+    }),
   createContent: (
     orgId: string,
     payload: { contentTypeId: string; slug: string; document: BlockDocument }
