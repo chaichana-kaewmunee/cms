@@ -39,15 +39,27 @@ async function handleTransition(
 }
 
 export const workflowRoutes = new Elysia({ prefix: '/api/v1/contents' })
-  .post('/:id/submit-review', ({ params, cookie, headers, set }) =>
-    handleTransition(params.id, 'submit_review', cookie, headers, set)
+  .post(
+    '/:id/submit-review',
+    ({ params, cookie, headers, set }) =>
+      handleTransition(params.id, 'submit_review', cookie, headers, set),
+    { detail: { tags: ['Workflow'], summary: 'Submit content for review' } }
   )
-  .post('/:id/approve', ({ params, cookie, headers, set }) =>
-    handleTransition(params.id, 'approve', cookie, headers, set)
+  .post(
+    '/:id/approve',
+    ({ params, cookie, headers, set }) =>
+      handleTransition(params.id, 'approve', cookie, headers, set),
+    { detail: { tags: ['Workflow'], summary: 'Approve content' } }
   )
-  .post('/:id/request-changes', ({ params, cookie, headers, set }) =>
-    handleTransition(params.id, 'request_changes', cookie, headers, set)
+  .post(
+    '/:id/request-changes',
+    ({ params, cookie, headers, set }) =>
+      handleTransition(params.id, 'request_changes', cookie, headers, set),
+    { detail: { tags: ['Workflow'], summary: 'Request changes on content' } }
   )
-  .post('/:id/publish', ({ params, cookie, headers, set }) =>
-    handleTransition(params.id, 'publish', cookie, headers, set)
+  .post(
+    '/:id/publish',
+    ({ params, cookie, headers, set }) =>
+      handleTransition(params.id, 'publish', cookie, headers, set),
+    { detail: { tags: ['Workflow'], summary: 'Publish approved content' } }
   );

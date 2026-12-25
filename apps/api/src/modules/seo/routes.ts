@@ -6,7 +6,9 @@ import { contentLocalizations, contents, seoMetadata } from '../../db/schema';
 import { buildSitemapXml, isValidLocaleCode } from './validator';
 
 export const publicSeoRoutes = new Elysia({ prefix: '/api/v1/public' })
-  .get('/:locale/contents/:slug', async ({ params, headers, set }) => {
+  .get(
+    '/:locale/contents/:slug',
+    async ({ params, headers, set }) => {
     const requestId = crypto.randomUUID();
     const orgId = headers['x-organization-id'];
 
@@ -71,8 +73,12 @@ export const publicSeoRoutes = new Elysia({ prefix: '/api/v1/public' })
     }
 
     return { success: true as const, data: result, meta: { requestId } };
-  })
-  .get('/sitemap.xml', async ({ headers, set }) => {
+  },
+  { detail: { tags: ['Content'], summary: 'Get published localized content by slug' } }
+  )
+  .get(
+    '/sitemap.xml',
+    async ({ headers, set }) => {
     const orgId = headers['x-organization-id'];
     if (!orgId) {
       set.status = 400;
@@ -101,4 +107,6 @@ export const publicSeoRoutes = new Elysia({ prefix: '/api/v1/public' })
     return buildSitemapXml(
       published.map((p) => ({ loc: `${baseUrl}/${p.locale}/${p.slug}` }))
     );
-  });
+  },
+  { detail: { tags: ['Content'], summary: 'Generate XML sitemap for published content' } }
+  );

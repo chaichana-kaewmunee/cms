@@ -12,7 +12,7 @@
   "dependencies": {
     "@elysia/openapi": "^1.2.0",
     "@secure-cms/shared": "workspace:*",
-    "drizzle-orm": "^0.38.0",
+    "drizzle-orm": "^0.45.2",
     "elysia": "^1.2.0",
     "postgres": "^3.4.5"
   },

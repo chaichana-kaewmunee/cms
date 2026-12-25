@@ -12,9 +12,13 @@
     "dev:web": "bun --filter @secure-cms/web dev",
     "build": "bun --filter '*' build",
     "typecheck": "bun --filter '*' typecheck",
-    "test": "bun test"
+    "test": "bun test apps packages"
   },
   "devDependencies": {
-    "typescript": "^5.7.2"
+    "@playwright/test": "^1.66.1",
+    "typescript": "^5.9.3"
+  },
+  "overrides": {
+    "esbuild": "^0.25.0"
   }
 }

@@ -3,8 +3,16 @@ dist/
 build/
 .env
 .env.local
+.env.*.local
 *.log
 .DS_Store
+Thumbs.db
+*.tsbuildinfo
+*.dump
+*.sql.gz
+backups/
 coverage/
 playwright-report/
 test-results/
+playwright/.cache/
+.playwright/

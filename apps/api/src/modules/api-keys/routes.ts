@@ -48,7 +48,9 @@ export const apiKeyRoutes = new Elysia({ prefix: '/api/v1/api-keys' })
       }),
     }
   )
-  .delete('/:id', async ({ params, cookie, headers, set }) => {
+  .delete(
+    '/:id',
+    async ({ params, cookie, headers, set }) => {
     const requestId = crypto.randomUUID();
     const ctx = await resolveAuthContext(cookie, headers);
 
@@ -72,4 +74,6 @@ export const apiKeyRoutes = new Elysia({ prefix: '/api/v1/api-keys' })
     }
 
     return { success: true as const, data: res.data, meta: { requestId } };
-  });
+  },
+  { detail: { tags: ['Security'], summary: 'Revoke API key' } }
+);
