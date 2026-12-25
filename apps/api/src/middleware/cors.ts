@@ -26,4 +26,10 @@ export const corsAllowlist = new Elysia({ name: 'cors-allowlist' })
     for (const [key, value] of Object.entries(headers)) {
       set.headers[key] = value;
     }
+  })
+  .onError({ as: 'global' }, ({ request, set }) => {
+    const headers = getCorsHeaders(request.headers.get('origin'));
+    for (const [key, value] of Object.entries(headers)) {
+      set.headers[key] = value;
+    }
   });

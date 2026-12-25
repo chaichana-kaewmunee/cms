@@ -4,6 +4,7 @@ import { db } from '../../db';
 import { users, sessions } from '../../db/schema';
 import { generateSessionToken, hashToken, verifyPassword } from '../../security/crypto';
 import { InMemoryRateLimiter, RATE_LIMIT_RULES } from '../../middleware/rate-limit';
+import { resolveAuthContext } from '../../middleware/auth';
 
 const loginLimiter = new InMemoryRateLimiter();
 
@@ -112,7 +113,7 @@ export const authRoutes = new Elysia({ prefix: '/api/v1/auth' })
   )
   .get(
     '/me',
-    async ({ cookie, set }) => {
+    async ({ cookie, headers, set }) => {
       const requestId = crypto.randomUUID();
       const rawToken = cookie[SESSION_COOKIE_NAME]?.value;
 
@@ -152,9 +153,15 @@ export const authRoutes = new Elysia({ prefix: '/api/v1/auth' })
         };
       }
 
+      const ctx = await resolveAuthContext(cookie, headers);
+
       return {
         success: true as const,
-        data: { userId: session.userId, email: session.email },
+        data: {
+          userId: session.userId,
+          email: session.email,
+          permissions: ctx ? [...ctx.permissions] : [],
+        },
         meta: { requestId },
       };
     },

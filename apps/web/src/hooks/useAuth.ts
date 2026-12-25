@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
+import { DEFAULT_ORG_ID } from '../services/api';
 
 export interface AuthUser {
   userId: string;
   email: string;
+  permissions?: string[];
 }
 
 export type AuthState =
@@ -19,6 +21,7 @@ export function useAuth() {
     try {
       const res = await fetch(`${API_BASE}/api/v1/auth/me`, {
         credentials: 'include',
+        headers: { 'x-organization-id': DEFAULT_ORG_ID },
       });
       if (!res.ok) {
         setState({ status: 'unauthenticated', user: null });
@@ -55,6 +58,7 @@ export function useAuth() {
       return json.error?.message ?? 'Invalid credentials';
     }
     setState({ status: 'authenticated', user: json.data });
+    void refresh();
     return null;
   };
 

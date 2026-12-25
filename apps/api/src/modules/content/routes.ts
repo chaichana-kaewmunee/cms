@@ -1,5 +1,8 @@
 import { Elysia, t } from 'elysia';
+import { eq } from 'drizzle-orm';
 import { db } from '../../db';
+import { contentTypes } from '../../db/schema';
+import { withTenantContext } from '../../db/tenant-context';
 import { ContentService } from './service';
 import { resolveAuthContext } from '../../middleware/auth';
 
@@ -19,6 +22,29 @@ function mapErrorStatus(code: 'FORBIDDEN' | 'NOT_FOUND' | 'VALIDATION_ERROR' | '
 }
 
 export const contentRoutes = new Elysia({ prefix: '/api/v1/contents' })
+  .get(
+    '/types',
+    async ({ cookie, headers, set }) => {
+      const requestId = crypto.randomUUID();
+      const ctx = await resolveAuthContext(cookie, headers);
+      if (!ctx) {
+        set.status = 401;
+        return {
+          success: false as const,
+          error: { code: 'UNAUTHORIZED', message: 'Authentication and tenant context required' },
+          meta: { requestId },
+        };
+      }
+      const types = await withTenantContext(db, ctx.organizationId, (tx) =>
+        tx
+          .select({ id: contentTypes.id, name: contentTypes.name })
+          .from(contentTypes)
+          .where(eq(contentTypes.organizationId, ctx.organizationId))
+      );
+      return { success: true as const, data: types, meta: { requestId } };
+    },
+    { detail: { tags: ['Content'], summary: 'List content types for organization' } }
+  )
   .get(
     '/',
     async ({ cookie, headers, set }) => {

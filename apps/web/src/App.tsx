@@ -25,6 +25,7 @@ export function App() {
   const [orgId] = useState(DEFAULT_ORG_ID);
   const [notice, setNotice] = useState<string | null>(null);
   const [contents, setContents] = useState<ContentSummary[]>([]);
+  const [contentTypeId, setContentTypeId] = useState<string>(DEFAULT_ORG_ID);
   const [logs, setLogs] = useState<AuditLogRow[]>([]);
   const [keyName, setKeyName] = useState('');
   const [createdSecret, setCreatedSecret] = useState<string | null>(null);
@@ -45,10 +46,19 @@ export function App() {
   }, []);
 
   const section = pathToSection(path);
+  const perms = new Set(auth.user?.permissions ?? []);
+  const canCreateContent = perms.has('content:create');
+  const canReview = perms.has('content:review');
+  const canPublish = perms.has('content:publish');
+  const canReadAudit = perms.has('audit:read');
+  const canManageKeys = perms.has('apikey:manage');
 
   useEffect(() => {
     if (auth.status !== 'authenticated') return;
     if (section === 'content' || section === 'workflow') {
+      void cmsApi.listContentTypes(orgId).then((res) => {
+        if (res.ok && res.data[0]) setContentTypeId(res.data[0].id);
+      });
       void cmsApi.listContents(orgId).then((res) => {
         if (res.ok) setContents(res.data);
       });
@@ -81,30 +91,36 @@ export function App() {
             >
               Content
             </button>
-            <button
-              type="button"
-              className="cms-nav-item"
-              aria-current={section === 'workflow' ? 'page' : undefined}
-              onClick={() => navigate('/workflow')}
-            >
-              Approval queue
-            </button>
-            <button
-              type="button"
-              className="cms-nav-item"
-              aria-current={section === 'audit' ? 'page' : undefined}
-              onClick={() => navigate('/audit')}
-            >
-              Audit log
-            </button>
-            <button
-              type="button"
-              className="cms-nav-item"
-              aria-current={section === 'api-keys' ? 'page' : undefined}
-              onClick={() => navigate('/api-keys')}
-            >
-              API keys
-            </button>
+            {(canReview || canPublish || perms.has('content:update_own') || perms.has('content:update')) && (
+              <button
+                type="button"
+                className="cms-nav-item"
+                aria-current={section === 'workflow' ? 'page' : undefined}
+                onClick={() => navigate('/workflow')}
+              >
+                Approval queue
+              </button>
+            )}
+            {canReadAudit && (
+              <button
+                type="button"
+                className="cms-nav-item"
+                aria-current={section === 'audit' ? 'page' : undefined}
+                onClick={() => navigate('/audit')}
+              >
+                Audit log
+              </button>
+            )}
+            {canManageKeys && (
+              <button
+                type="button"
+                className="cms-nav-item"
+                aria-current={section === 'api-keys' ? 'page' : undefined}
+                onClick={() => navigate('/api-keys')}
+              >
+                API keys
+              </button>
+            )}
           </nav>
           <button
             type="button"
@@ -132,24 +148,34 @@ export function App() {
           <main className="cms-workspace">
             {section === 'content' && (
               <>
-                <BlockEditor
-                  orgId={orgId}
-                  onSave={async (doc, meta) => {
-                    const res = await cmsApi.createContent(orgId, {
-                      contentTypeId: orgId,
-                      slug: meta.slug,
-                      document: doc,
-                    });
-                    setNotice(res.ok ? `Saved ${meta.slug} (rev ${res.data.revisionNumber})` : res.error);
-                    if (res.ok) {
-                      const list = await cmsApi.listContents(orgId);
-                      if (list.ok) setContents(list.data);
-                    }
-                  }}
-                />
-                {contents.length > 0 && (
-                  <div className="cms-block-card" style={{ marginTop: 20 }}>
-                    <h3 style={{ marginTop: 0, fontSize: '0.9375rem' }}>Existing contents</h3>
+                {canCreateContent && (
+                  <BlockEditor
+                    orgId={orgId}
+                    onSave={async (doc, meta) => {
+                      const res = await cmsApi.createContent(orgId, {
+                        contentTypeId,
+                        slug: meta.slug,
+                        document: doc,
+                      });
+                      setNotice(
+                        res.ok
+                          ? `Saved ${meta.slug} (rev ${res.data.revisionNumber})`
+                          : res.error
+                      );
+                      if (res.ok) {
+                        const list = await cmsApi.listContents(orgId);
+                        if (list.ok) setContents(list.data);
+                      }
+                    }}
+                  />
+                )}
+                <div className="cms-block-card" style={{ marginTop: canCreateContent ? 20 : 0 }}>
+                  <h3 style={{ marginTop: 0, fontSize: '0.9375rem' }}>Existing contents</h3>
+                  {contents.length === 0 ? (
+                    <p style={{ color: 'var(--ink-muted)', marginBottom: 0 }}>
+                      No published or draft contents yet.
+                    </p>
+                  ) : (
                     <ul style={{ margin: 0, paddingLeft: 18 }}>
                       {contents.map((c) => (
                         <li key={c.id} style={{ fontSize: '0.875rem', marginBottom: 4 }}>
@@ -157,8 +183,8 @@ export function App() {
                         </li>
                       ))}
                     </ul>
-                  </div>
-                )}
+                  )}
+                </div>
               </>
             )}
 
@@ -186,8 +212,16 @@ export function App() {
                         {c.slug} (<strong>{c.status}</strong>)
                       </span>
                       <div style={{ display: 'flex', gap: 6 }}>
-                        {(['submit-review', 'approve', 'request-changes', 'publish'] as const).map(
-                          (action) => (
+                        {(
+                          [
+                            { action: 'submit-review', allowed: canCreateContent },
+                            { action: 'approve', allowed: canReview },
+                            { action: 'request-changes', allowed: canReview },
+                            { action: 'publish', allowed: canPublish },
+                          ] as const
+                        )
+                          .filter((item) => item.allowed)
+                          .map(({ action }) => (
                             <button
                               key={action}
                               type="button"
@@ -203,8 +237,7 @@ export function App() {
                             >
                               {action}
                             </button>
-                          )
-                        )}
+                          ))}
                       </div>
                     </div>
                   ))}
