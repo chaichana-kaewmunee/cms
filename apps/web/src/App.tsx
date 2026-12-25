@@ -31,6 +31,11 @@ export function App() {
   const [logs, setLogs] = useState<AuditLogRow[]>([]);
   const [apiKeysList, setApiKeysList] = useState<ApiKeySummary[]>([]);
   const [previewText, setPreviewText] = useState<string | null>(null);
+  const [editing, setEditing] = useState<{
+    id: string;
+    document: import('@secure-cms/shared').BlockDocument;
+    revisionNumber: number;
+  } | null>(null);
   const [keyName, setKeyName] = useState('');
   const [createdSecret, setCreatedSecret] = useState<string | null>(null);
   const [revokeId, setRevokeId] = useState('');
@@ -186,28 +191,59 @@ export function App() {
             {section === 'content' && (
               <>
                 {canCreateContent && (
-                  <BlockEditor
-                    orgId={orgId}
-                    onSave={async (doc, meta) => {
-                      const res = await cmsApi.createContent(orgId, {
-                        contentTypeId,
-                        slug: meta.slug,
-                        document: doc,
-                      });
-                      setNotice(
-                        res.ok
-                          ? `Saved ${meta.slug} (rev ${res.data.revisionNumber})`
-                          : res.error
-                      );
-                      if (res.ok) {
-                        const list = await cmsApi.listContents(orgId);
-                        if (list.ok) setContents(list.data);
-                      }
-                    }}
-                  />
+                  <>
+                    {editing && (
+                      <div style={{ marginBottom: 10, display: 'flex', alignItems: 'center', gap: 10 }}>
+                        <span style={{ fontSize: '0.875rem', color: 'var(--ink-muted)' }}>
+                          Editing revision {editing.revisionNumber}
+                        </span>
+                        <button type="button" className="cms-btn" onClick={() => setEditing(null)}>
+                          Cancel edit
+                        </button>
+                      </div>
+                    )}
+                    <BlockEditor
+                      key={editing ? `${editing.id}-${editing.revisionNumber}` : 'new'}
+                      orgId={orgId}
+                      initialDocument={editing?.document}
+                      onSave={async (doc, meta) => {
+                        const res = editing
+                          ? await cmsApi.updateContent(orgId, editing.id, {
+                              slug: meta.slug,
+                              document: doc,
+                              expectedRevisionNumber: editing.revisionNumber,
+                            })
+                          : await cmsApi.createContent(orgId, {
+                              contentTypeId,
+                              slug: meta.slug,
+                              document: doc,
+                            });
+                        setNotice(
+                          res.ok
+                            ? `Saved ${meta.slug} (rev ${res.data.revisionNumber})`
+                            : res.error
+                        );
+                        if (res.ok) {
+                          setEditing(null);
+                          const list = await cmsApi.listContents(orgId);
+                          if (list.ok) setContents(list.data);
+                        }
+                      }}
+                    />
+                  </>
                 )}
                 <div className="cms-block-card" style={{ marginTop: canCreateContent ? 20 : 0 }}>
-                  <h3 style={{ marginTop: 0, fontSize: '0.9375rem' }}>Existing contents</h3>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                    <h3 style={{ margin: 0, fontSize: '0.9375rem' }}>Existing contents</h3>
+                    <a
+                      href={`${import.meta.env.VITE_API_URL ?? 'http://localhost:3000'}/api/v1/public/sitemap.xml`}
+                      target="_blank"
+                      rel="noreferrer"
+                      style={{ fontSize: '0.75rem', color: 'var(--accent-primary)' }}
+                    >
+                      View sitemap.xml
+                    </a>
+                  </div>
                   {contents.length === 0 ? (
                     <p style={{ color: 'var(--ink-muted)', marginBottom: 0 }}>
                       No published or draft contents yet.
@@ -228,6 +264,27 @@ export function App() {
                           <span>
                             {c.slug} — <strong>{c.status}</strong>
                           </span>
+                          {canCreateContent && c.status !== 'in_review' && c.status !== 'approved' && (
+                            <button
+                              type="button"
+                              className="cms-btn"
+                              style={{ padding: '2px 8px', fontSize: '0.75rem' }}
+                              onClick={async () => {
+                                const res = await cmsApi.getContent(orgId, c.id);
+                                if (res.ok && res.data.document && res.data.revisionNumber) {
+                                  setEditing({
+                                    id: c.id,
+                                    document: res.data.document,
+                                    revisionNumber: res.data.revisionNumber,
+                                  });
+                                } else if (!res.ok) {
+                                  setNotice(res.error);
+                                }
+                              }}
+                            >
+                              Edit
+                            </button>
+                          )}
                           {c.status === 'published' && (
                             <button
                               type="button"

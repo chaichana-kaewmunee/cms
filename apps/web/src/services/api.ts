@@ -58,6 +58,21 @@ export const cmsApi = {
   listContentTypes: (orgId: string) =>
     apiFetch<Array<{ id: string; name: string }>>('/api/v1/contents/types', orgId),
   listContents: (orgId: string) => apiFetch<ContentSummary[]>('/api/v1/contents', orgId),
+  getContent: (orgId: string, id: string) =>
+    apiFetch<{
+      content: ContentSummary;
+      document: BlockDocument | null;
+      revisionNumber: number | null;
+    }>(`/api/v1/contents/${id}`, orgId),
+  updateContent: (
+    orgId: string,
+    id: string,
+    payload: { slug?: string; document: BlockDocument; expectedRevisionNumber?: number }
+  ) =>
+    apiFetch<{ id: string; revisionNumber: number }>(`/api/v1/contents/${id}`, orgId, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
   getPublicContent: (orgId: string, locale: string, slug: string) =>
     apiFetch<{ localization: { title: string; slug: string }; document: BlockDocument | null }>(
       `/api/v1/public/${locale}/contents/${slug}`,
