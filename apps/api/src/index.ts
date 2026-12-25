@@ -12,28 +12,33 @@ import { publicSeoRoutes } from './modules/seo/routes';
 import { mediaRoutes } from './modules/media/routes';
 import { organizationRoutes } from './modules/organizations/routes';
 
-export const app = new Elysia()
+const baseApp = new Elysia()
   .use(securityHeaders)
   .use(corsAllowlist)
-  .use(csrfOriginCheck)
-  .use(
-    openapi({
-      documentation: {
-        info: {
-          title: 'Secure CMS API',
-          version: '1.0.0',
-          description: 'Secure Multi-tenant Headless CMS',
-        },
-        tags: [
-          { name: 'System' },
-          { name: 'Authentication' },
-          { name: 'Content' },
-          { name: 'Workflow' },
-          { name: 'Security' },
-        ],
-      },
-    })
-  )
+  .use(csrfOriginCheck);
+
+export const app = (
+  process.env.NODE_ENV === 'production'
+    ? baseApp
+    : baseApp.use(
+        openapi({
+          documentation: {
+            info: {
+              title: 'Secure CMS API',
+              version: '1.0.0',
+              description: 'Secure Multi-tenant Headless CMS',
+            },
+            tags: [
+              { name: 'System' },
+              { name: 'Authentication' },
+              { name: 'Content' },
+              { name: 'Workflow' },
+              { name: 'Security' },
+            ],
+          },
+        })
+      )
+)
   .use(authRoutes)
   .use(contentRoutes)
   .use(workflowRoutes)

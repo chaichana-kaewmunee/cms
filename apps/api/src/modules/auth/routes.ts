@@ -3,10 +3,21 @@ import { eq, and, isNull, gt } from 'drizzle-orm';
 import { db } from '../../db';
 import { users, sessions } from '../../db/schema';
 import { generateSessionToken, hashToken, verifyPassword } from '../../security/crypto';
-import { InMemoryRateLimiter, RATE_LIMIT_RULES } from '../../middleware/rate-limit';
+import {
+  InMemoryRateLimiter,
+  RATE_LIMIT_RULES,
+  RedisRateLimiter,
+} from '../../middleware/rate-limit';
 import { resolveAuthContext } from '../../middleware/auth';
 
-const loginLimiter = new InMemoryRateLimiter();
+const inMemoryLimiter = new InMemoryRateLimiter();
+const redisClient = process.env.REDIS_URL ? new Bun.RedisClient(process.env.REDIS_URL) : null;
+const redisLimiter = redisClient
+  ? new RedisRateLimiter({
+      eval: (script, numkeys, ...args) =>
+        redisClient.send('EVAL', [script, String(numkeys), ...args.map(String)]),
+    })
+  : null;
 
 const SESSION_COOKIE_NAME = 'cms_session';
 const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 7; // 7 days
@@ -22,7 +33,11 @@ export const authRoutes = new Elysia({ prefix: '/api/v1/auth' })
           ? (headers['x-forwarded-for']?.split(',')[0]?.trim() ?? 'local')
           : 'local';
       const rateKey = `login:${clientIp}:${normalizedEmail}`;
-      if (!loginLimiter.consume(rateKey, RATE_LIMIT_RULES.login).allowed) {
+      const limitResult = redisLimiter
+        ? await redisLimiter.consume(rateKey, RATE_LIMIT_RULES.login)
+        : inMemoryLimiter.consume(rateKey, RATE_LIMIT_RULES.login);
+
+      if (!limitResult.allowed) {
         set.status = 429;
         return {
           success: false as const,
