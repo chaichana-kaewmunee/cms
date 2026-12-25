@@ -1,0 +1,87 @@
+-- Non-privileged application role (no SUPERUSER, no BYPASSRLS)
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'cms_app') THEN
+    CREATE ROLE cms_app LOGIN PASSWORD 'cms_app_password' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+  END IF;
+END
+$$;
+
+-- Enable & force RLS on all tenant-owned tables
+ALTER TABLE organization_members ENABLE ROW LEVEL SECURITY;
+ALTER TABLE organization_members FORCE ROW LEVEL SECURITY;
+
+ALTER TABLE roles ENABLE ROW LEVEL SECURITY;
+ALTER TABLE roles FORCE ROW LEVEL SECURITY;
+
+ALTER TABLE member_roles ENABLE ROW LEVEL SECURITY;
+ALTER TABLE member_roles FORCE ROW LEVEL SECURITY;
+
+ALTER TABLE content_types ENABLE ROW LEVEL SECURITY;
+ALTER TABLE content_types FORCE ROW LEVEL SECURITY;
+
+ALTER TABLE contents ENABLE ROW LEVEL SECURITY;
+ALTER TABLE contents FORCE ROW LEVEL SECURITY;
+
+ALTER TABLE content_revisions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE content_revisions FORCE ROW LEVEL SECURITY;
+
+ALTER TABLE audit_logs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE audit_logs FORCE ROW LEVEL SECURITY;
+
+-- Tenant isolation policies
+CREATE POLICY tenant_isolation_org_members ON organization_members
+  USING (organization_id = current_setting('app.organization_id', true)::uuid)
+  WITH CHECK (organization_id = current_setting('app.organization_id', true)::uuid);
+
+CREATE POLICY tenant_isolation_roles ON roles
+  USING (organization_id = current_setting('app.organization_id', true)::uuid)
+  WITH CHECK (organization_id = current_setting('app.organization_id', true)::uuid);
+
+CREATE POLICY tenant_isolation_member_roles ON member_roles
+  USING (organization_id = current_setting('app.organization_id', true)::uuid)
+  WITH CHECK (organization_id = current_setting('app.organization_id', true)::uuid);
+
+CREATE POLICY tenant_isolation_content_types ON content_types
+  USING (organization_id = current_setting('app.organization_id', true)::uuid)
+  WITH CHECK (organization_id = current_setting('app.organization_id', true)::uuid);
+
+CREATE POLICY tenant_isolation_contents ON contents
+  USING (organization_id = current_setting('app.organization_id', true)::uuid)
+  WITH CHECK (organization_id = current_setting('app.organization_id', true)::uuid);
+
+CREATE POLICY tenant_isolation_content_revisions ON content_revisions
+  USING (organization_id = current_setting('app.organization_id', true)::uuid)
+  WITH CHECK (organization_id = current_setting('app.organization_id', true)::uuid);
+
+CREATE POLICY tenant_isolation_audit_logs ON audit_logs
+  USING (organization_id = current_setting('app.organization_id', true)::uuid)
+  WITH CHECK (organization_id = current_setting('app.organization_id', true)::uuid);
+
+-- Append-only enforcement for audit_logs
+REVOKE UPDATE, DELETE ON audit_logs FROM cms_app;
+
+ALTER TABLE api_keys ENABLE ROW LEVEL SECURITY;
+ALTER TABLE api_keys FORCE ROW LEVEL SECURITY;
+
+CREATE POLICY tenant_isolation_api_keys ON api_keys
+  USING (organization_id = current_setting('app.organization_id', true)::uuid)
+  WITH CHECK (organization_id = current_setting('app.organization_id', true)::uuid);
+
+ALTER TABLE locales ENABLE ROW LEVEL SECURITY;
+ALTER TABLE locales FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation_locales ON locales
+  USING (organization_id = current_setting('app.organization_id', true)::uuid)
+  WITH CHECK (organization_id = current_setting('app.organization_id', true)::uuid);
+
+ALTER TABLE content_localizations ENABLE ROW LEVEL SECURITY;
+ALTER TABLE content_localizations FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation_content_localizations ON content_localizations
+  USING (organization_id = current_setting('app.organization_id', true)::uuid)
+  WITH CHECK (organization_id = current_setting('app.organization_id', true)::uuid);
+
+ALTER TABLE seo_metadata ENABLE ROW LEVEL SECURITY;
+ALTER TABLE seo_metadata FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation_seo_metadata ON seo_metadata
+  USING (organization_id = current_setting('app.organization_id', true)::uuid)
+  WITH CHECK (organization_id = current_setting('app.organization_id', true)::uuid);

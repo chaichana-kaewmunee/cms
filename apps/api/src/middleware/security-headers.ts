@@ -1,0 +1,22 @@
+import { Elysia } from 'elysia';
+
+export const SECURITY_HEADERS: Record<string, string> = {
+  'Content-Security-Policy':
+    "default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'",
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
+  'Referrer-Policy': 'strict-origin-when-cross-origin',
+  'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+};
+
+export const securityHeaders = new Elysia({ name: 'security-headers' }).onAfterHandle(
+  { as: 'global' },
+  ({ set }) => {
+    for (const [key, value] of Object.entries(SECURITY_HEADERS)) {
+      set.headers[key] = value;
+    }
+    if (process.env.NODE_ENV === 'production') {
+      set.headers['Strict-Transport-Security'] = 'max-age=31536000; includeSubDomains';
+    }
+  }
+);

@@ -1,0 +1,31 @@
+services:
+  cms-db:
+    image: postgres:16-alpine
+    container_name: secure-cms-db
+    environment:
+      POSTGRES_DB: secure_cms
+      POSTGRES_USER: cms_owner
+      POSTGRES_PASSWORD: cms_owner_password
+    ports:
+      - "5432:5432"
+    volumes:
+      - cms_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cms_owner -d secure_cms"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  cms-redis:
+    image: redis:7-alpine
+    container_name: secure-cms-redis
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  cms_pgdata:
