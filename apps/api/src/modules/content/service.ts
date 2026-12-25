@@ -87,6 +87,15 @@ export class ContentService {
         .set({ currentRevisionId: rev!.id })
         .where(and(eq(contents.id, created.id), eq(contents.organizationId, ctx.organizationId)));
 
+      await tx.insert(auditLogs).values({
+        organizationId: ctx.organizationId,
+        actorId: ctx.userId,
+        action: 'content.create',
+        resourceType: 'content',
+        resourceId: created.id,
+        metadataJson: { slug: input.slug, revisionNumber: rev!.revisionNumber },
+      });
+
       return {
         id: created.id,
         status: created.status,
@@ -216,6 +225,15 @@ export class ContentService {
           updatedAt: new Date(),
         })
         .where(and(eq(contents.id, existing.id), eq(contents.organizationId, ctx.organizationId)));
+
+      await tx.insert(auditLogs).values({
+        organizationId: ctx.organizationId,
+        actorId: ctx.userId,
+        action: 'content.update',
+        resourceType: 'content',
+        resourceId: existing.id,
+        metadataJson: { revisionNumber: newRev!.revisionNumber },
+      });
 
       return {
         ok: true as const,

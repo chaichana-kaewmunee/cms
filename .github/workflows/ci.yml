@@ -21,7 +21,7 @@ jobs:
       - name: Install Playwright
         run: bunx playwright install chromium
       - name: Run Playwright E2E
-        run: bunx playwright test || true
+        run: bunx playwright test
 
   security-scan:
     runs-on: ubuntu-latest

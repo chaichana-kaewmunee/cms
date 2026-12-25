@@ -17,7 +17,11 @@ export const authRoutes = new Elysia({ prefix: '/api/v1/auth' })
     async ({ body, cookie, headers, set }) => {
       const requestId = crypto.randomUUID();
       const normalizedEmail = body.email.trim().toLowerCase();
-      const rateKey = `login:${headers['x-forwarded-for'] ?? 'local'}:${normalizedEmail}`;
+      const clientIp =
+        process.env.TRUSTED_PROXY === 'true'
+          ? (headers['x-forwarded-for']?.split(',')[0]?.trim() ?? 'local')
+          : 'local';
+      const rateKey = `login:${clientIp}:${normalizedEmail}`;
       if (!loginLimiter.consume(rateKey, RATE_LIMIT_RULES.login).allowed) {
         set.status = 429;
         return {

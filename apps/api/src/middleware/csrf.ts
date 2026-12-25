@@ -24,7 +24,14 @@ export const csrfOriginCheck = new Elysia({ name: 'csrf-origin-check' }).onBefor
     }
 
     if (!origin && hasSessionCookie) {
-      const refererValid = referer ? referer.startsWith(allowedOrigin) : false;
+      let refererValid = false;
+      if (referer) {
+        try {
+          refererValid = new URL(referer).origin === allowedOrigin;
+        } catch {
+          refererValid = false;
+        }
+      }
       if (!refererValid) {
         set.status = 403;
         return {

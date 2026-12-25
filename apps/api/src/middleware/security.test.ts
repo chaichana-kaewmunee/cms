@@ -29,4 +29,17 @@ describe('Security Hardening', () => {
     const svgBytes = new TextEncoder().encode('<svg onload="alert(1)"></svg>');
     expect(validateMediaUpload(svgBytes).valid).toBe(false);
   });
+
+  test('blocks CSRF referer prefix spoofing (e.g. localhost:5173.attacker.example)', async () => {
+    const res = await app.handle(
+      new Request('http://localhost/api/v1/auth/logout', {
+        method: 'POST',
+        headers: {
+          cookie: 'cms_session=dummy',
+          referer: 'http://localhost:5173.attacker.example/evil',
+        },
+      })
+    );
+    expect(res.status).toBe(403);
+  });
 });
