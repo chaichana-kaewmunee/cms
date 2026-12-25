@@ -3,6 +3,12 @@ import { BlockEditor } from './editors/BlockEditor';
 import { useAuth } from './hooks/useAuth';
 import { ProtectedRoute } from './components/ProtectedRoute';
 import { LoginPage } from './pages/LoginPage';
+import {
+  cmsApi,
+  DEFAULT_ORG_ID,
+  type AuditLogRow,
+  type ContentSummary,
+} from './services/api';
 
 type NavSection = 'content' | 'workflow' | 'audit' | 'api-keys';
 
@@ -16,13 +22,20 @@ function pathToSection(path: string): NavSection {
 export function App() {
   const auth = useAuth();
   const [path, setPath] = useState<string>(() => window.location.pathname);
-  const [status, setStatus] = useState<'Draft' | 'In review'>('Draft');
+  const [orgId] = useState(DEFAULT_ORG_ID);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [contents, setContents] = useState<ContentSummary[]>([]);
+  const [logs, setLogs] = useState<AuditLogRow[]>([]);
+  const [keyName, setKeyName] = useState('');
+  const [createdSecret, setCreatedSecret] = useState<string | null>(null);
+  const [revokeId, setRevokeId] = useState('');
 
   const navigate = useCallback((nextPath: string) => {
     if (window.location.pathname !== nextPath) {
       window.history.pushState(null, '', nextPath);
     }
     setPath(nextPath);
+    setNotice(null);
   }, []);
 
   useEffect(() => {
@@ -31,11 +44,24 @@ export function App() {
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
+  const section = pathToSection(path);
+
+  useEffect(() => {
+    if (auth.status !== 'authenticated') return;
+    if (section === 'content' || section === 'workflow') {
+      void cmsApi.listContents(orgId).then((res) => {
+        if (res.ok) setContents(res.data);
+      });
+    } else if (section === 'audit') {
+      void cmsApi.listAuditLogs(orgId).then((res) => {
+        if (res.ok) setLogs(res.data);
+      });
+    }
+  }, [auth.status, section, orgId]);
+
   if (path === '/login') {
     return <LoginPage onLogin={auth.login} onSuccess={() => navigate('/')} />;
   }
-
-  const section = pathToSection(path);
 
   return (
     <ProtectedRoute auth={auth} onRedirect={navigate}>
@@ -96,34 +122,174 @@ export function App() {
         <div className="cms-main">
           <header className="cms-topbar">
             <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-              <span className="cms-status-pill">{status}</span>
-              <span style={{ fontSize: '0.8125rem', color: 'var(--ink-muted)' }}>Revision 1</span>
-            </div>
-            <div style={{ display: 'flex', gap: 8 }}>
-              <button
-                type="button"
-                className="cms-btn"
-                onClick={() => setStatus(status === 'Draft' ? 'In review' : 'Draft')}
-              >
-                {status === 'Draft' ? 'Submit for review' : 'Return to draft'}
-              </button>
+              <span className="cms-status-pill">{auth.user?.email}</span>
+              {notice && (
+                <span style={{ fontSize: '0.8125rem', color: 'var(--ink-muted)' }}>{notice}</span>
+              )}
             </div>
           </header>
 
           <main className="cms-workspace">
-            {section === 'content' && <BlockEditor onSave={() => setStatus('Draft')} />}
-            {section !== 'content' && (
+            {section === 'content' && (
+              <>
+                <BlockEditor
+                  orgId={orgId}
+                  onSave={async (doc, meta) => {
+                    const res = await cmsApi.createContent(orgId, {
+                      contentTypeId: orgId,
+                      slug: meta.slug,
+                      document: doc,
+                    });
+                    setNotice(res.ok ? `Saved ${meta.slug} (rev ${res.data.revisionNumber})` : res.error);
+                    if (res.ok) {
+                      const list = await cmsApi.listContents(orgId);
+                      if (list.ok) setContents(list.data);
+                    }
+                  }}
+                />
+                {contents.length > 0 && (
+                  <div className="cms-block-card" style={{ marginTop: 20 }}>
+                    <h3 style={{ marginTop: 0, fontSize: '0.9375rem' }}>Existing contents</h3>
+                    <ul style={{ margin: 0, paddingLeft: 18 }}>
+                      {contents.map((c) => (
+                        <li key={c.id} style={{ fontSize: '0.875rem', marginBottom: 4 }}>
+                          {c.slug} — <strong>{c.status}</strong>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </>
+            )}
+
+            {section === 'workflow' && (
               <div className="cms-block-card">
-                <h2 style={{ marginTop: 0, fontSize: '1.125rem' }}>
-                  {section === 'workflow'
-                    ? 'Approval queue'
-                    : section === 'audit'
-                      ? 'Audit log'
-                      : 'API keys'}
-                </h2>
-                <p style={{ color: 'var(--ink-muted)', marginBottom: 0 }}>
-                  Connect to the API server to view live organization records.
-                </p>
+                <h2 style={{ marginTop: 0, fontSize: '1.125rem' }}>Approval queue</h2>
+                {contents.length === 0 && (
+                  <p style={{ color: 'var(--ink-muted)', marginBottom: 0 }}>No content items yet.</p>
+                )}
+                <div style={{ display: 'grid', gap: 12 }}>
+                  {contents.map((c) => (
+                    <div
+                      key={c.id}
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        borderBottom: '1px solid var(--border-subtle)',
+                        paddingBottom: 10,
+                        gap: 8,
+                        flexWrap: 'wrap',
+                      }}
+                    >
+                      <span>
+                        {c.slug} (<strong>{c.status}</strong>)
+                      </span>
+                      <div style={{ display: 'flex', gap: 6 }}>
+                        {(['submit-review', 'approve', 'request-changes', 'publish'] as const).map(
+                          (action) => (
+                            <button
+                              key={action}
+                              type="button"
+                              className="cms-btn"
+                              onClick={async () => {
+                                const res = await cmsApi.transitionWorkflow(orgId, c.id, action);
+                                setNotice(res.ok ? `${c.slug} → ${res.data.status}` : res.error);
+                                if (res.ok) {
+                                  const list = await cmsApi.listContents(orgId);
+                                  if (list.ok) setContents(list.data);
+                                }
+                              }}
+                            >
+                              {action}
+                            </button>
+                          )
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {section === 'audit' && (
+              <div className="cms-block-card">
+                <h2 style={{ marginTop: 0, fontSize: '1.125rem' }}>Audit log</h2>
+                {logs.length === 0 ? (
+                  <p style={{ color: 'var(--ink-muted)', marginBottom: 0 }}>No audit events.</p>
+                ) : (
+                  <ul style={{ margin: 0, paddingLeft: 18 }}>
+                    {logs.map((l) => (
+                      <li key={l.id} style={{ fontSize: '0.875rem', marginBottom: 6 }}>
+                        <strong>{l.action}</strong> — {l.resourceType}:{l.resourceId}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
+
+            {section === 'api-keys' && (
+              <div className="cms-block-card" style={{ display: 'grid', gap: 14 }}>
+                <h2 style={{ margin: 0, fontSize: '1.125rem' }}>API keys</h2>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <input
+                    type="text"
+                    value={keyName}
+                    onChange={(e) => setKeyName(e.target.value)}
+                    placeholder="Key name (e.g. Marketing Site)"
+                    style={{
+                      flex: 1,
+                      padding: '8px 10px',
+                      border: '1px solid var(--border-subtle)',
+                      borderRadius: 6,
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="cms-btn cms-btn-primary"
+                    onClick={async () => {
+                      const res = await cmsApi.createApiKey(orgId, keyName, ['content:read']);
+                      if (res.ok) {
+                        setCreatedSecret(res.data.secret);
+                        setNotice(`Created ${res.data.name}`);
+                      } else {
+                        setNotice(res.error);
+                      }
+                    }}
+                  >
+                    Create key
+                  </button>
+                </div>
+                {createdSecret && (
+                  <div style={{ background: '#f1f5f9', padding: 10, borderRadius: 6, fontSize: '0.8125rem' }}>
+                    Copy secret now (shown once): <code>{createdSecret}</code>
+                  </div>
+                )}
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <input
+                    type="text"
+                    value={revokeId}
+                    onChange={(e) => setRevokeId(e.target.value)}
+                    placeholder="API Key UUID to revoke"
+                    style={{
+                      flex: 1,
+                      padding: '8px 10px',
+                      border: '1px solid var(--border-subtle)',
+                      borderRadius: 6,
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="cms-btn"
+                    onClick={async () => {
+                      const res = await cmsApi.revokeApiKey(orgId, revokeId);
+                      setNotice(res.ok ? `Revoked ${res.data.id}` : res.error);
+                    }}
+                  >
+                    Revoke key
+                  </button>
+                </div>
               </div>
             )}
           </main>

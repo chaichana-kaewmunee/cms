@@ -1,12 +1,21 @@
 import { useState } from 'react';
 import type { BlockDocument, ContentBlock } from '@secure-cms/shared';
+import { cmsApi } from '../services/api';
 
 interface BlockEditorProps {
+  orgId?: string;
   initialDocument?: BlockDocument;
-  onSave?: (doc: BlockDocument) => void;
+  onSave?: (doc: BlockDocument, meta: { slug: string; locale: string }) => void;
 }
 
-export function BlockEditor({ initialDocument, onSave }: BlockEditorProps) {
+export function BlockEditor({ orgId, initialDocument, onSave }: BlockEditorProps) {
+  const [slug, setSlug] = useState('new-article');
+  const [locale, setLocale] = useState<'en-US' | 'th-TH'>('en-US');
+  const [metaTitle, setMetaTitle] = useState('');
+  const [metaDescription, setMetaDescription] = useState('');
+  const [canonicalUrl, setCanonicalUrl] = useState('');
+  const [uploadStatus, setUploadStatus] = useState<string | null>(null);
+
   const [blocks, setBlocks] = useState<ContentBlock[]>(
     initialDocument?.blocks ?? [
       {
@@ -32,6 +41,22 @@ export function BlockEditor({ initialDocument, onSave }: BlockEditorProps) {
     setBlocks((prev) => [...prev, newBlock]);
   };
 
+  const handleImageUpload = async (file: File | undefined) => {
+    if (!file || !orgId) return;
+    setUploadStatus('Uploading...');
+    const res = await cmsApi.uploadMedia(orgId, file);
+    if (!res.ok) {
+      setUploadStatus(res.error);
+      return;
+    }
+    const mediaId = res.data.storageKey.split('/')[1] ?? crypto.randomUUID();
+    setBlocks((prev) => [
+      ...prev,
+      { id: crypto.randomUUID(), type: 'image', data: { mediaId, alt: file.name } },
+    ]);
+    setUploadStatus(`Uploaded (${res.data.mime})`);
+  };
+
   const updateText = (id: string, text: string) => {
     setBlocks((prev) =>
       prev.map((b) => {
@@ -53,18 +78,30 @@ export function BlockEditor({ initialDocument, onSave }: BlockEditorProps) {
 
   return (
     <section aria-label="Block Editor">
-      <div style={{ display: 'flex', gap: 8, marginBottom: 20, flexWrap: 'wrap' }}>
+      <div style={{ display: 'flex', gap: 8, marginBottom: 16, flexWrap: 'wrap', alignItems: 'center' }}>
         <button type="button" className="cms-btn" onClick={() => addBlock('heading')}>
           Add heading
         </button>
         <button type="button" className="cms-btn" onClick={() => addBlock('paragraph')}>
           Add paragraph
         </button>
+        <label className="cms-btn" style={{ cursor: 'pointer' }}>
+          Upload image
+          <input
+            type="file"
+            accept="image/png,image/jpeg,image/webp"
+            style={{ display: 'none' }}
+            onChange={(e) => void handleImageUpload(e.target.files?.[0])}
+          />
+        </label>
+        {uploadStatus && (
+          <span style={{ fontSize: '0.8125rem', color: 'var(--ink-muted)' }}>{uploadStatus}</span>
+        )}
         {onSave && (
           <button
             type="button"
             className="cms-btn cms-btn-primary"
-            onClick={() => onSave({ schemaVersion: 1, blocks })}
+            onClick={() => onSave({ schemaVersion: 1, blocks }, { slug, locale })}
             style={{ marginLeft: 'auto' }}
           >
             Save draft
@@ -72,7 +109,7 @@ export function BlockEditor({ initialDocument, onSave }: BlockEditorProps) {
         )}
       </div>
 
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 14, marginBottom: 24 }}>
         {blocks.map((block) => (
           <div key={block.id} className="cms-block-card">
             <div
@@ -124,6 +161,50 @@ export function BlockEditor({ initialDocument, onSave }: BlockEditorProps) {
             )}
           </div>
         ))}
+      </div>
+
+      <div className="cms-block-card" style={{ display: 'grid', gap: 12 }}>
+        <h3 style={{ margin: 0, fontSize: '0.9375rem' }}>SEO & Localization</h3>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 140px', gap: 10 }}>
+          <input
+            type="text"
+            value={slug}
+            onChange={(e) => setSlug(e.target.value)}
+            placeholder="URL slug"
+            style={{ padding: '8px 10px', border: '1px solid var(--border-subtle)', borderRadius: 6 }}
+          />
+          <select
+            value={locale}
+            onChange={(e) => setLocale(e.target.value as 'en-US' | 'th-TH')}
+            style={{ padding: '8px 10px', border: '1px solid var(--border-subtle)', borderRadius: 6 }}
+          >
+            <option value="en-US">en-US</option>
+            <option value="th-TH">th-TH</option>
+          </select>
+        </div>
+        <input
+          type="text"
+          maxLength={70}
+          value={metaTitle}
+          onChange={(e) => setMetaTitle(e.target.value)}
+          placeholder="Meta title (max 70 chars)"
+          style={{ padding: '8px 10px', border: '1px solid var(--border-subtle)', borderRadius: 6 }}
+        />
+        <textarea
+          maxLength={160}
+          rows={2}
+          value={metaDescription}
+          onChange={(e) => setMetaDescription(e.target.value)}
+          placeholder="Meta description (max 160 chars)"
+          style={{ padding: '8px 10px', border: '1px solid var(--border-subtle)', borderRadius: 6 }}
+        />
+        <input
+          type="url"
+          value={canonicalUrl}
+          onChange={(e) => setCanonicalUrl(e.target.value)}
+          placeholder="Canonical URL (https://...)"
+          style={{ padding: '8px 10px', border: '1px solid var(--border-subtle)', borderRadius: 6 }}
+        />
       </div>
     </section>
   );
