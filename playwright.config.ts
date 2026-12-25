@@ -8,4 +8,16 @@ export default defineConfig({
     baseURL: process.env.E2E_BASE_URL ?? 'http://localhost:5173',
     headless: true,
   },
+  webServer: [
+    {
+      command: 'bun run apps/api/src/index.ts',
+      port: 3000,
+      reuseExistingServer: !process.env.CI,
+    },
+    {
+      command: 'bun --filter @secure-cms/web dev',
+      port: 5173,
+      reuseExistingServer: !process.env.CI,
+    },
+  ],
 });
