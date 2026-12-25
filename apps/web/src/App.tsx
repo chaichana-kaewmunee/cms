@@ -6,6 +6,7 @@ import { LoginPage } from './pages/LoginPage';
 import {
   cmsApi,
   DEFAULT_ORG_ID,
+  type ApiKeySummary,
   type AuditLogRow,
   type ContentSummary,
 } from './services/api';
@@ -28,6 +29,8 @@ export function App() {
   const [contents, setContents] = useState<ContentSummary[]>([]);
   const [contentTypeId, setContentTypeId] = useState<string>(DEFAULT_ORG_ID);
   const [logs, setLogs] = useState<AuditLogRow[]>([]);
+  const [apiKeysList, setApiKeysList] = useState<ApiKeySummary[]>([]);
+  const [previewText, setPreviewText] = useState<string | null>(null);
   const [keyName, setKeyName] = useState('');
   const [createdSecret, setCreatedSecret] = useState<string | null>(null);
   const [revokeId, setRevokeId] = useState('');
@@ -71,6 +74,10 @@ export function App() {
     } else if (section === 'audit') {
       void cmsApi.listAuditLogs(orgId).then((res) => {
         if (res.ok) setLogs(res.data);
+      });
+    } else if (section === 'api-keys') {
+      void cmsApi.listApiKeys(orgId).then((res) => {
+        if (res.ok) setApiKeysList(res.data);
       });
     }
   }, [auth.status, section, orgId]);
@@ -208,11 +215,69 @@ export function App() {
                   ) : (
                     <ul style={{ margin: 0, paddingLeft: 18 }}>
                       {contents.map((c) => (
-                        <li key={c.id} style={{ fontSize: '0.875rem', marginBottom: 4 }}>
-                          {c.slug} — <strong>{c.status}</strong>
+                        <li
+                          key={c.id}
+                          style={{
+                            fontSize: '0.875rem',
+                            marginBottom: 8,
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 8,
+                          }}
+                        >
+                          <span>
+                            {c.slug} — <strong>{c.status}</strong>
+                          </span>
+                          {c.status === 'published' && (
+                            <button
+                              type="button"
+                              className="cms-btn"
+                              style={{ padding: '2px 8px', fontSize: '0.75rem' }}
+                              onClick={async () => {
+                                const res = await cmsApi.getPublicContent(orgId, 'en-US', c.slug);
+                                setPreviewText(
+                                  res.ok
+                                    ? `${res.data.localization.title}: ${JSON.stringify(res.data.document)}`
+                                    : res.error
+                                );
+                              }}
+                            >
+                              Preview
+                            </button>
+                          )}
+                          {perms.has('content:delete') && (
+                            <button
+                              type="button"
+                              className="cms-btn"
+                              style={{ padding: '2px 8px', fontSize: '0.75rem' }}
+                              onClick={async () => {
+                                const res = await cmsApi.deleteContent(orgId, c.id);
+                                setNotice(res.ok ? `Deleted ${c.slug}` : res.error);
+                                if (res.ok) {
+                                  setContents((prev) => prev.filter((item) => item.id !== c.id));
+                                }
+                              }}
+                            >
+                              Delete
+                            </button>
+                          )}
                         </li>
                       ))}
                     </ul>
+                  )}
+                  {previewText && (
+                    <pre
+                      style={{
+                        marginTop: 12,
+                        padding: 10,
+                        background: '#f8fafc',
+                        borderRadius: 6,
+                        fontSize: '0.75rem',
+                        overflowX: 'auto',
+                      }}
+                    >
+                      {previewText}
+                    </pre>
                   )}
                 </div>
               </>
@@ -272,6 +337,33 @@ export function App() {
                     </div>
                   ))}
                 </div>
+                {apiKeysList.length > 0 && (
+                  <ul style={{ margin: 0, paddingLeft: 18 }}>
+                    {apiKeysList.map((k) => (
+                      <li key={k.id} style={{ fontSize: '0.875rem', marginBottom: 6 }}>
+                        <strong>{k.name}</strong> ({k.keyPrefix}...) —{' '}
+                        {k.revokedAt ? 'Revoked' : 'Active'}{' '}
+                        {!k.revokedAt && (
+                          <button
+                            type="button"
+                            className="cms-btn"
+                            style={{ padding: '2px 8px', fontSize: '0.75rem', marginLeft: 8 }}
+                            onClick={async () => {
+                              const res = await cmsApi.revokeApiKey(orgId, k.id);
+                              setNotice(res.ok ? `Revoked ${k.name}` : res.error);
+                              if (res.ok) {
+                                const list = await cmsApi.listApiKeys(orgId);
+                                if (list.ok) setApiKeysList(list.data);
+                              }
+                            }}
+                          >
+                            Revoke
+                          </button>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </div>
             )}
 
@@ -285,6 +377,33 @@ export function App() {
                     {logs.map((l) => (
                       <li key={l.id} style={{ fontSize: '0.875rem', marginBottom: 6 }}>
                         <strong>{l.action}</strong> — {l.resourceType}:{l.resourceId}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {apiKeysList.length > 0 && (
+                  <ul style={{ margin: 0, paddingLeft: 18 }}>
+                    {apiKeysList.map((k) => (
+                      <li key={k.id} style={{ fontSize: '0.875rem', marginBottom: 6 }}>
+                        <strong>{k.name}</strong> ({k.keyPrefix}...) —{' '}
+                        {k.revokedAt ? 'Revoked' : 'Active'}{' '}
+                        {!k.revokedAt && (
+                          <button
+                            type="button"
+                            className="cms-btn"
+                            style={{ padding: '2px 8px', fontSize: '0.75rem', marginLeft: 8 }}
+                            onClick={async () => {
+                              const res = await cmsApi.revokeApiKey(orgId, k.id);
+                              setNotice(res.ok ? `Revoked ${k.name}` : res.error);
+                              if (res.ok) {
+                                const list = await cmsApi.listApiKeys(orgId);
+                                if (list.ok) setApiKeysList(list.data);
+                              }
+                            }}
+                          >
+                            Revoke
+                          </button>
+                        )}
                       </li>
                     ))}
                   </ul>
@@ -353,6 +472,33 @@ export function App() {
                     Revoke key
                   </button>
                 </div>
+                {apiKeysList.length > 0 && (
+                  <ul style={{ margin: 0, paddingLeft: 18 }}>
+                    {apiKeysList.map((k) => (
+                      <li key={k.id} style={{ fontSize: '0.875rem', marginBottom: 6 }}>
+                        <strong>{k.name}</strong> ({k.keyPrefix}...) —{' '}
+                        {k.revokedAt ? 'Revoked' : 'Active'}{' '}
+                        {!k.revokedAt && (
+                          <button
+                            type="button"
+                            className="cms-btn"
+                            style={{ padding: '2px 8px', fontSize: '0.75rem', marginLeft: 8 }}
+                            onClick={async () => {
+                              const res = await cmsApi.revokeApiKey(orgId, k.id);
+                              setNotice(res.ok ? `Revoked ${k.name}` : res.error);
+                              if (res.ok) {
+                                const list = await cmsApi.listApiKeys(orgId);
+                                if (list.ok) setApiKeysList(list.data);
+                              }
+                            }}
+                          >
+                            Revoke
+                          </button>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </div>
             )}
           </main>

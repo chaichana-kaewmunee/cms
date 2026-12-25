@@ -43,12 +43,27 @@ export interface AuditLogRow {
   createdAt: string;
 }
 
+export interface ApiKeySummary {
+  id: string;
+  name: string;
+  keyPrefix: string;
+  scopesJson: string[];
+  revokedAt: string | null;
+  createdAt: string;
+}
+
 export const cmsApi = {
   listOrganizations: () =>
     apiFetch<Array<{ id: string; name: string; slug: string }>>('/api/v1/organizations', DEFAULT_ORG_ID),
   listContentTypes: (orgId: string) =>
     apiFetch<Array<{ id: string; name: string }>>('/api/v1/contents/types', orgId),
   listContents: (orgId: string) => apiFetch<ContentSummary[]>('/api/v1/contents', orgId),
+  getPublicContent: (orgId: string, locale: string, slug: string) =>
+    apiFetch<{ localization: { title: string; slug: string }; document: BlockDocument | null }>(
+      `/api/v1/public/${locale}/contents/${slug}`,
+      orgId
+    ),
+  listApiKeys: (orgId: string) => apiFetch<ApiKeySummary[]>('/api/v1/api-keys', orgId),
   deleteContent: (orgId: string, id: string) =>
     apiFetch<{ id: string; deleted: boolean }>(`/api/v1/contents/${id}`, orgId, {
       method: 'DELETE',
