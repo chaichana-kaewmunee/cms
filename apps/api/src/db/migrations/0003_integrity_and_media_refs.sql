@@ -5,6 +5,9 @@ CREATE TABLE IF NOT EXISTS "published_content_media" (
 	CONSTRAINT "published_content_media_organization_id_content_id_media_id_pk" PRIMARY KEY("organization_id","content_id","media_id")
 );
 --> statement-breakpoint
+ALTER TABLE "content_revisions" ADD CONSTRAINT "uq_revisions_id_content_org" UNIQUE("id","content_id","organization_id");--> statement-breakpoint
+ALTER TABLE "media_assets" ADD CONSTRAINT "uq_media_assets_id_org" UNIQUE("id","organization_id");--> statement-breakpoint
+ALTER TABLE "webhook_endpoints" ADD CONSTRAINT "uq_webhook_endpoints_id_org" UNIQUE("id","organization_id");--> statement-breakpoint
 ALTER TABLE "webhook_deliveries" DROP CONSTRAINT IF EXISTS "webhook_deliveries_endpoint_id_webhook_endpoints_id_fk";
 --> statement-breakpoint
 ALTER TABLE "published_content_media" ADD CONSTRAINT "fk_pub_content_media_content_org" FOREIGN KEY ("content_id","organization_id") REFERENCES "public"."contents"("id","organization_id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
@@ -19,9 +22,6 @@ CREATE UNIQUE INDEX IF NOT EXISTS "uq_locales_org_default" ON "locales" USING bt
 CREATE INDEX IF NOT EXISTS "idx_media_assets_org_created" ON "media_assets" USING btree ("organization_id","created_at" DESC NULLS LAST);--> statement-breakpoint
 CREATE INDEX IF NOT EXISTS "idx_member_roles_org_member" ON "member_roles" USING btree ("organization_id","organization_member_id");--> statement-breakpoint
 CREATE INDEX IF NOT EXISTS "idx_role_permissions_org_role" ON "role_permissions" USING btree ("organization_id","role_id");--> statement-breakpoint
-ALTER TABLE "content_revisions" ADD CONSTRAINT "uq_revisions_id_content_org" UNIQUE("id","content_id","organization_id");--> statement-breakpoint
-ALTER TABLE "media_assets" ADD CONSTRAINT "uq_media_assets_id_org" UNIQUE("id","organization_id");--> statement-breakpoint
-ALTER TABLE "webhook_endpoints" ADD CONSTRAINT "uq_webhook_endpoints_id_org" UNIQUE("id","organization_id");--> statement-breakpoint
 ALTER TABLE "webhook_deliveries" ADD CONSTRAINT "chk_webhook_deliveries_status" CHECK ("webhook_deliveries"."status" IN ('pending', 'delivered', 'failed'));--> statement-breakpoint
 ALTER TABLE "contents" ADD CONSTRAINT "fk_contents_current_revision" FOREIGN KEY ("current_revision_id","id","organization_id") REFERENCES "public"."content_revisions"("id","content_id","organization_id") ON DELETE no action ON UPDATE no action DEFERRABLE INITIALLY DEFERRED;--> statement-breakpoint
 ALTER TABLE "contents" ADD CONSTRAINT "fk_contents_published_revision" FOREIGN KEY ("published_revision_id","id","organization_id") REFERENCES "public"."content_revisions"("id","content_id","organization_id") ON DELETE no action ON UPDATE no action DEFERRABLE INITIALLY DEFERRED;--> statement-breakpoint

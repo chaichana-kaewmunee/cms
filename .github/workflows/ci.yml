@@ -55,7 +55,7 @@ jobs:
           OWNER_DATABASE_URL: postgres://cms_owner:cms_owner_password@localhost:5433/secure_cms
         run: |
           PGPASSWORD=cms_owner_password psql -v ON_ERROR_STOP=1 -v cms_app_password="$CMS_APP_DB_PASSWORD" -h localhost -p 5433 -U cms_owner -d secure_cms -f apps/api/src/db/rls.sql
-          DATABASE_URL="$OWNER_DATABASE_URL" bun --cwd apps/api x drizzle-kit migrate
+          DATABASE_URL="$OWNER_DATABASE_URL" bun --cwd apps/api node_modules/drizzle-kit/bin.cjs migrate
           PGPASSWORD=cms_owner_password psql -v ON_ERROR_STOP=1 -h localhost -p 5433 -U cms_owner -d secure_cms -f apps/api/src/db/verify-security.sql
           PGPASSWORD="$CMS_APP_DB_PASSWORD" psql -v ON_ERROR_STOP=1 -h localhost -p 5433 -U cms_app -d secure_cms -c "SELECT CASE WHEN current_user = 'cms_app' AND NOT rolsuper AND NOT rolbypassrls THEN 1 ELSE 1/0 END FROM pg_roles WHERE rolname = current_user"
           bun run apps/api/src/db/seed.ts

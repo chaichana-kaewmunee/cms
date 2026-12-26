@@ -3,11 +3,15 @@ import postgres from 'postgres';
 import { eq, sql } from 'drizzle-orm';
 import { db } from './index';
 import { withTenantContext } from './tenant-context';
-import { contentTypes, contents, rolePermissions, roles } from './schema';
+import { contentTypes, contents, publishedContentMedia, rolePermissions, roles } from './schema';
 import { generateSessionToken, hashSessionToken } from '../security/crypto';
-import { resolveAuthenticatedUser } from '../middleware/auth';
+import { resolveAuthContext, resolveAuthenticatedUser } from '../middleware/auth';
 import { ContentService } from '../modules/content/service';
+import { WorkflowService } from '../modules/workflow/service';
+import { resolvePublicTenant } from '../modules/seo/routes';
+import { generateApiKey } from '../modules/api-keys/service';
 import { SYSTEM_ROLE_PERMISSIONS } from '../modules/rbac/policy';
+import { createApp } from '../index';
 
 const runIntegration = process.env.RUN_DB_INTEGRATION === '1';
 
@@ -280,5 +284,153 @@ describe.skipIf(!runIntegration)('PostgreSQL RLS & Least-Privilege Integrity Int
     );
     expect(res.ok).toBe(false);
     if (!res.ok) expect(res.code).toBe('VALIDATION_ERROR');
+  });
+
+  test('SEC-01: suspended organization is rejected by resolveAuthContext, lookup_api_key_by_hash, and resolvePublicTenant', async () => {
+    const orgId = crypto.randomUUID();
+    const userEmail = `org-susp-${Date.now()}@integration.local`;
+    try {
+      await ownerSql!`
+        INSERT INTO organizations (id, name, slug, status)
+        VALUES (${orgId}, 'Temp Org', ${`temp-org-${Date.now()}`}, 'active')
+      `;
+      const [u] = await ownerSql!`
+        INSERT INTO users (email, password_hash, status)
+        VALUES (${userEmail}, 'unused-hash', 'active')
+        RETURNING id
+      `;
+      const userId = String(u!.id);
+      await ownerSql!`
+        INSERT INTO organization_members (organization_id, user_id, status)
+        VALUES (${orgId}, ${userId}, 'active')
+      `;
+      const rawToken = generateSessionToken();
+      await ownerSql!`
+        INSERT INTO sessions (user_id, token_hash, expires_at)
+        VALUES (${userId}, ${hashSessionToken(rawToken)}, NOW() + INTERVAL '1 hour')
+      `;
+      const { rawKey, keyPrefix, keyHash } = generateApiKey();
+      await ownerSql!`
+        INSERT INTO api_keys (organization_id, name, key_prefix, key_hash, scopes_json)
+        VALUES (${orgId}, 'Temp Key', ${keyPrefix}, ${keyHash}, '["content:read"]'::jsonb)
+      `;
+
+      const cookie = { cms_session: { value: rawToken } };
+      const headers = { 'x-organization-id': orgId };
+      expect(await resolveAuthContext(cookie, headers)).not.toBeNull();
+      expect((await resolvePublicTenant(headers)).ok).toBe(true);
+      expect((await resolvePublicTenant({ authorization: `Bearer ${rawKey}` })).ok).toBe(true);
+
+      await ownerSql!`UPDATE organizations SET status = 'suspended' WHERE id = ${orgId}`;
+      expect(await resolveAuthContext(cookie, headers)).toBeNull();
+      expect((await resolvePublicTenant(headers)).ok).toBe(false);
+      expect((await resolvePublicTenant({ authorization: `Bearer ${rawKey}` })).ok).toBe(false);
+    } finally {
+      await ownerSql!`DELETE FROM users WHERE email = ${userEmail}`;
+      await ownerSql!`DELETE FROM organizations WHERE id = ${orgId}`;
+    }
+  });
+
+  test('PERF-01: published_content_media is populated on publish and cleared on unpublish', async () => {
+    const contentService = new ContentService(db);
+    const workflowService = new WorkflowService(db);
+    const secondUserRows = await ownerSql!`
+      SELECT id FROM users WHERE id <> ${seededUserId} ORDER BY created_at ASC LIMIT 1
+    `;
+    const reviewerUserId = String(secondUserRows[0]?.id ?? seededUserId);
+    const [mediaRow] = await ownerSql!`
+      INSERT INTO media_assets (organization_id, storage_key, mime_type, size_bytes, uploaded_by)
+      VALUES (${ORG_A_ID}, ${`${ORG_A_ID}/${crypto.randomUUID()}`}, 'image/png', 16, ${seededUserId})
+      RETURNING id
+    `;
+    const mediaId = String(mediaRow!.id);
+    const authorCtx = {
+      userId: seededUserId,
+      organizationId: ORG_A_ID,
+      permissions: new Set(SYSTEM_ROLE_PERMISSIONS.owner),
+    };
+    const reviewerCtx = {
+      userId: reviewerUserId,
+      organizationId: ORG_A_ID,
+      permissions: new Set(SYSTEM_ROLE_PERMISSIONS.owner),
+    };
+    let createdContentId = '';
+    try {
+      const created = await contentService.create(authorCtx, {
+        contentTypeId: orgATypeId,
+        slug: `pub-media-test-${Date.now()}`,
+        document: {
+          schemaVersion: 1,
+          blocks: [{ id: 'b1', type: 'image', data: { mediaId, alt: 'test' } }],
+        },
+      });
+      expect(created.ok).toBe(true);
+      if (!created.ok) return;
+      createdContentId = created.data.id;
+
+      // Not in published_content_media while draft
+      const beforePub = await withTenantContext(db, ORG_A_ID, (tx) =>
+        tx
+          .select()
+          .from(publishedContentMedia)
+          .where(eq(publishedContentMedia.contentId, createdContentId))
+      );
+      expect(beforePub.length).toBe(0);
+
+      expect((await workflowService.transition(authorCtx, createdContentId, 'submit_review')).ok).toBe(true);
+      expect((await workflowService.transition(reviewerCtx, createdContentId, 'approve')).ok).toBe(true);
+      expect((await workflowService.transition(reviewerCtx, createdContentId, 'publish')).ok).toBe(true);
+
+      const afterPub = await withTenantContext(db, ORG_A_ID, (tx) =>
+        tx
+          .select()
+          .from(publishedContentMedia)
+          .where(eq(publishedContentMedia.contentId, createdContentId))
+      );
+      expect(afterPub.length).toBe(1);
+      expect(afterPub[0]?.mediaId).toBe(mediaId);
+
+      expect((await workflowService.transition(reviewerCtx, createdContentId, 'unpublish')).ok).toBe(true);
+      const afterUnpub = await withTenantContext(db, ORG_A_ID, (tx) =>
+        tx
+          .select()
+          .from(publishedContentMedia)
+          .where(eq(publishedContentMedia.contentId, createdContentId))
+      );
+      expect(afterUnpub.length).toBe(0);
+    } finally {
+      if (createdContentId) {
+        await ownerSql!`DELETE FROM contents WHERE id = ${createdContentId}`;
+      }
+      await ownerSql!`DELETE FROM media_assets WHERE id = ${mediaId}`;
+    }
+  });
+
+  test('BUG-02: PATCH /api/v1/contents/:id requires If-Match or expectedRevisionNumber (428)', async () => {
+    const rawToken = generateSessionToken();
+    await ownerSql!`
+      INSERT INTO sessions (user_id, token_hash, expires_at)
+      VALUES (${seededUserId}, ${hashSessionToken(rawToken)}, NOW() + INTERVAL '1 hour')
+    `;
+    try {
+      const app = createApp();
+      const res = await app.handle(
+        new Request(`http://localhost/api/v1/contents/${crypto.randomUUID()}`, {
+          method: 'PATCH',
+          headers: {
+            'content-type': 'application/json',
+            origin: process.env.APP_ORIGIN ?? 'http://localhost:5173',
+            'x-organization-id': ORG_A_ID,
+            cookie: `cms_session=${rawToken}`,
+          },
+          body: JSON.stringify({
+            document: { schemaVersion: 1, blocks: [] },
+          }),
+        })
+      );
+      expect(res.status).toBe(428);
+    } finally {
+      await ownerSql!`DELETE FROM sessions WHERE token_hash = ${hashSessionToken(rawToken)}`;
+    }
   });
 });

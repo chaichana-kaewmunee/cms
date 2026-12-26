@@ -9,6 +9,9 @@ import { WorkflowPage } from './pages/WorkflowPage';
 import { AuditPage } from './pages/AuditPage';
 import { ApiKeysPage } from './pages/ApiKeysPage';
 import { AppearancePage } from './pages/AppearancePage';
+import { MediaPage } from './pages/MediaPage';
+import { WebhooksPage } from './pages/WebhooksPage';
+import { OrgSettingsPage } from './pages/OrgSettingsPage';
 import {
   applyUiThemeToDom,
   clearPersonalOverrides,
@@ -24,22 +27,42 @@ import {
   type AuditLogRow,
   type ContentStatusCounts,
   type ContentSummary,
+  type MediaAssetSummary,
+  type OrgLocale,
+  type OrgMemberSummary,
+  type OrgRoleSummary,
+  type WebhookDeliverySummary,
+  type WebhookEndpointSummary,
 } from './services/api';
 
-type NavSection = 'content' | 'workflow' | 'audit' | 'api-keys' | 'appearance';
+type NavSection =
+  | 'content'
+  | 'workflow'
+  | 'media'
+  | 'audit'
+  | 'api-keys'
+  | 'webhooks'
+  | 'members'
+  | 'appearance';
 
 const SECTION_LABELS: Record<NavSection, string> = {
   content: 'Content',
   workflow: 'Approval queue',
+  media: 'Media library',
   audit: 'Audit log',
   'api-keys': 'API keys',
+  webhooks: 'Webhooks',
+  members: 'Members & roles',
   appearance: 'Appearance & UX',
 };
 
 function pathToSection(path: string): NavSection {
   if (path === '/workflow') return 'workflow';
+  if (path === '/media') return 'media';
   if (path === '/audit') return 'audit';
   if (path === '/api-keys') return 'api-keys';
+  if (path === '/webhooks') return 'webhooks';
+  if (path === '/members') return 'members';
   if (path === '/appearance') return 'appearance';
   return 'content';
 }
@@ -61,7 +84,14 @@ export function App() {
   const [loadingData, setLoadingData] = useState(false);
 
   const [contents, setContents] = useState<ContentSummary[]>([]);
+  const [contentTypesList, setContentTypesList] = useState<Array<{ id: string; name: string }>>([]);
   const [contentTypeId, setContentTypeId] = useState<string | null>(null);
+  const [orgLocales, setOrgLocales] = useState<OrgLocale[]>([]);
+  const [mediaAssetsList, setMediaAssetsList] = useState<MediaAssetSummary[]>([]);
+  const [membersList, setMembersList] = useState<OrgMemberSummary[]>([]);
+  const [rolesList, setRolesList] = useState<OrgRoleSummary[]>([]);
+  const [webhookEndpoints, setWebhookEndpoints] = useState<WebhookEndpointSummary[]>([]);
+  const [webhookDeliveries, setWebhookDeliveries] = useState<WebhookDeliverySummary[]>([]);
   const [contentPage, setContentPage] = useState(0);
   const [contentCursors, setContentCursors] = useState<Array<string | undefined>>([undefined]);
   const [contentHasMore, setContentHasMore] = useState(false);
@@ -149,13 +179,15 @@ export function App() {
   const canReadAudit = perms.has('audit:read');
   const canManageKeys = perms.has('apikey:manage');
   const canManageOrg = perms.has('org:manage');
+  const canManageUsers = perms.has('user:manage') || perms.has('role:manage');
+  const canManageRoles = perms.has('role:manage');
 
   const isOrgPermissionsSynced = auth.user?.syncedOrgId === orgId;
 
   const loadContents = useCallback(async () => {
     setLoadingData(true);
     const activeCursor = contentCursors[contentPage];
-    const [typesRes, contentsRes] = await Promise.all([
+    const [typesRes, contentsRes, localesRes, mediaRes] = await Promise.all([
       cmsApi.listContentTypes(orgId),
       cmsApi.listContents(orgId, {
         limit: CONTENT_PAGE_SIZE,
@@ -163,9 +195,14 @@ export function App() {
         q: contentSearch,
         status: contentStatusFilter,
       }),
+      cmsApi.listLocales(orgId),
+      cmsApi.listMedia(orgId),
     ]);
     setLoadingData(false);
+    setContentTypesList(typesRes.ok ? typesRes.data : []);
     setContentTypeId(typesRes.ok && typesRes.data[0] ? typesRes.data[0].id : null);
+    if (localesRes.ok) setOrgLocales(localesRes.data);
+    if (mediaRes.ok) setMediaAssetsList(mediaRes.data);
     if (contentsRes.ok) {
       setContents(contentsRes.data);
       setContentHasMore(Boolean(contentsRes.meta?.hasMore));
@@ -175,6 +212,47 @@ export function App() {
       setNotice({ type: 'error', text: contentsRes.error });
     }
   }, [orgId, contentPage, contentCursors, contentSearch, contentStatusFilter]);
+
+  const loadMedia = useCallback(async () => {
+    setLoadingData(true);
+    const res = await cmsApi.listMedia(orgId);
+    setLoadingData(false);
+    if (res.ok) setMediaAssetsList(res.data);
+    else setNotice({ type: 'error', text: res.error });
+  }, [orgId]);
+
+  const loadWebhooks = useCallback(async () => {
+    setLoadingData(true);
+    const res = await cmsApi.listWebhooks(orgId);
+    setLoadingData(false);
+    if (res.ok) {
+      setWebhookEndpoints(res.data.endpoints);
+      setWebhookDeliveries(res.data.deliveries);
+    } else {
+      setNotice({ type: 'error', text: res.error });
+    }
+  }, [orgId]);
+
+  const loadOrgSettings = useCallback(async () => {
+    setLoadingData(true);
+    const [membersRes, typesRes, localesRes] = await Promise.all([
+      cmsApi.listMembers(orgId),
+      cmsApi.listContentTypes(orgId),
+      cmsApi.listLocales(orgId),
+    ]);
+    setLoadingData(false);
+    if (membersRes.ok) {
+      setMembersList(membersRes.data.members);
+      setRolesList(membersRes.data.roles);
+    } else {
+      setNotice({ type: 'error', text: membersRes.error });
+    }
+    if (typesRes.ok) {
+      setContentTypesList(typesRes.data);
+      setContentTypeId(typesRes.data[0]?.id ?? null);
+    }
+    if (localesRes.ok) setOrgLocales(localesRes.data);
+  }, [orgId]);
 
   const handleContentPageChange = useCallback(
     (nextPage: number) => {
@@ -272,10 +350,16 @@ export function App() {
     if (auth.status !== 'authenticated' || !isOrgPermissionsSynced) return;
     if (section === 'content' || section === 'workflow') {
       void loadContents();
+    } else if (section === 'media') {
+      void loadMedia();
     } else if (section === 'audit' && canReadAudit) {
       void loadAuditLogs();
     } else if (section === 'api-keys' && canManageKeys) {
       void loadApiKeys();
+    } else if (section === 'webhooks' && canManageOrg) {
+      void loadWebhooks();
+    } else if (section === 'members' && canManageUsers) {
+      void loadOrgSettings();
     }
   }, [
     auth.status,
@@ -283,9 +367,14 @@ export function App() {
     section,
     canReadAudit,
     canManageKeys,
+    canManageOrg,
+    canManageUsers,
     loadContents,
+    loadMedia,
     loadAuditLogs,
     loadApiKeys,
+    loadWebhooks,
+    loadOrgSettings,
   ]);
 
   const handleSaveOrgTheme = async (nextTheme: UiThemeSettings) => {
@@ -402,6 +491,14 @@ export function App() {
                   <span>Approval queue</span>
                 </button>
               )}
+              <button
+                type="button"
+                className="cms-nav-item"
+                aria-current={section === 'media' ? 'page' : undefined}
+                onClick={() => navigate('/media')}
+              >
+                <span>Media library</span>
+              </button>
             </nav>
           </div>
 
@@ -416,6 +513,26 @@ export function App() {
               >
                 <span>Appearance & UX</span>
               </button>
+              {canManageUsers && (
+                <button
+                  type="button"
+                  className="cms-nav-item"
+                  aria-current={section === 'members' ? 'page' : undefined}
+                  onClick={() => navigate('/members')}
+                >
+                  <span>Members & roles</span>
+                </button>
+              )}
+              {canManageOrg && (
+                <button
+                  type="button"
+                  className="cms-nav-item"
+                  aria-current={section === 'webhooks' ? 'page' : undefined}
+                  onClick={() => navigate('/webhooks')}
+                >
+                  <span>Webhooks</span>
+                </button>
+              )}
               {canReadAudit && (
                 <button
                   type="button"
@@ -449,6 +566,16 @@ export function App() {
               }}
             >
               <span>Sign out</span>
+            </button>
+            <button
+              type="button"
+              className="cms-nav-item"
+              onClick={async () => {
+                await auth.logoutAll();
+                navigate('/login');
+              }}
+            >
+              <span>Sign out all devices</span>
             </button>
           </div>
         </aside>
@@ -513,6 +640,8 @@ export function App() {
                 orgId={orgId}
                 currentUserId={auth.user?.userId}
                 contentTypeId={contentTypeId}
+                availableLocales={orgLocales}
+                mediaLibrary={mediaAssetsList}
                 contents={contents}
                 counts={contentCounts}
                 search={contentSearch}
@@ -549,6 +678,47 @@ export function App() {
                 canPublish={canPublish}
                 onPageChange={handleContentPageChange}
                 onRefresh={loadContents}
+                onNotify={setNotice}
+              />
+            )}
+
+            {section === 'media' && (
+              <MediaPage
+                key={orgId}
+                orgId={orgId}
+                assets={mediaAssetsList}
+                loading={loadingData}
+                canUpload={canCreateContent}
+                canDelete={canDeleteAny}
+                onRefresh={loadMedia}
+                onNotify={setNotice}
+              />
+            )}
+
+            {section === 'webhooks' && canManageOrg && (
+              <WebhooksPage
+                key={orgId}
+                orgId={orgId}
+                endpoints={webhookEndpoints}
+                deliveries={webhookDeliveries}
+                loading={loadingData}
+                onRefresh={loadWebhooks}
+                onNotify={setNotice}
+              />
+            )}
+
+            {section === 'members' && canManageUsers && (
+              <OrgSettingsPage
+                key={orgId}
+                orgId={orgId}
+                members={membersList}
+                roles={rolesList}
+                contentTypes={contentTypesList}
+                locales={orgLocales}
+                loading={loadingData}
+                canManageOrg={canManageOrg}
+                canManageRoles={canManageRoles}
+                onRefresh={loadOrgSettings}
                 onNotify={setNotice}
               />
             )}

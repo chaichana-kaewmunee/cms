@@ -9,6 +9,8 @@ import {
   locales,
   publishedContentMedia,
   seoMetadata,
+  webhookDeliveries,
+  webhookEndpoints,
 } from '../../db/schema';
 import type { AuthContext } from '../rbac/policy';
 import {
@@ -279,6 +281,37 @@ export class WorkflowService {
               : {}),
           },
         });
+
+        // Transactional Webhook Outbox enqueue for publish / unpublish events
+        if (isPublishing || isUnpublishing) {
+          const eventType = `workflow.${action}`;
+          const activeHooks = await tx
+            .select({ id: webhookEndpoints.id, eventsJson: webhookEndpoints.eventsJson })
+            .from(webhookEndpoints)
+            .where(
+              and(
+                eq(webhookEndpoints.organizationId, ctx.organizationId),
+                eq(webhookEndpoints.isActive, true)
+              )
+            );
+          const matching = activeHooks.filter((h) => h.eventsJson.includes(eventType));
+          if (matching.length > 0) {
+            await tx.insert(webhookDeliveries).values(
+              matching.map((h) => ({
+                organizationId: ctx.organizationId,
+                endpointId: h.id,
+                eventType,
+                payloadJson: {
+                  contentId: content.id,
+                  slug: promotedPrimarySlug,
+                  status: evaluation.nextStatus,
+                },
+                status: 'pending',
+                attempts: 0,
+              }))
+            );
+          }
+        }
 
         return {
           ok: true as const,

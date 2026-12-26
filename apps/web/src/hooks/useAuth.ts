@@ -78,5 +78,13 @@ export function useAuth(orgId: string = DEFAULT_ORG_ID) {
     setState({ status: 'unauthenticated', user: null });
   };
 
-  return { ...state, login, logout, refresh };
+  const logoutAll = async () => {
+    await fetch(`${API_BASE}/api/v1/auth/logout-all`, {
+      method: 'POST',
+      credentials: 'include',
+    });
+    setState({ status: 'unauthenticated', user: null });
+  };
+
+  return { ...state, login, logout, logoutAll, refresh };
 }

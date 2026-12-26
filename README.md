@@ -19,7 +19,7 @@ export CMS_REDIS_PASSWORD='replace-with-a-strong-random-redis-password'
 docker compose up -d
 export OWNER_DATABASE_URL="postgres://cms_owner:${CMS_OWNER_DB_PASSWORD}@localhost:5433/secure_cms"
 psql "$OWNER_DATABASE_URL" -v ON_ERROR_STOP=1 -v cms_app_password="$CMS_APP_DB_PASSWORD" -f apps/api/src/db/rls.sql
-DATABASE_URL="$OWNER_DATABASE_URL" bun --cwd apps/api x drizzle-kit migrate
+DATABASE_URL="$OWNER_DATABASE_URL" bun --cwd apps/api node_modules/drizzle-kit/bin.cjs migrate
 psql "$OWNER_DATABASE_URL" -v ON_ERROR_STOP=1 -f apps/api/src/db/verify-security.sql
 PGPASSWORD="$CMS_APP_DB_PASSWORD" psql "postgres://cms_app@localhost:5433/secure_cms" -v ON_ERROR_STOP=1 -c "SELECT current_user, rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user"
 DATABASE_URL="$OWNER_DATABASE_URL" bun run apps/api/src/db/seed.ts

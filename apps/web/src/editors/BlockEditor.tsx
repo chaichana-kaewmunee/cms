@@ -15,6 +15,8 @@ interface BlockEditorProps {
   orgId?: string;
   initialSlug?: string;
   initialLocale?: string;
+  availableLocales?: string[];
+  mediaLibrary?: Array<{ id: string; mimeType: string }>;
   initialSeo?: {
     metaTitle?: string;
     metaDescription?: string;
@@ -40,6 +42,8 @@ export function BlockEditor({
   orgId,
   initialSlug,
   initialLocale,
+  availableLocales,
+  mediaLibrary = [],
   initialSeo,
   initialDocument,
   saving = false,
@@ -49,13 +53,16 @@ export function BlockEditor({
 }: BlockEditorProps) {
   const formId = useId();
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const [libraryOpen, setLibraryOpen] = useState(false);
+
+  const localeOptions = Array.from(
+    new Set([...(availableLocales ?? ['en-US', 'th-TH']), initialLocale ?? 'en-US'])
+  );
 
   const [slug, setSlug] = useState(initialSlug ?? 'new-article');
   const [slugTouched, setSlugTouched] = useState(Boolean(initialSlug));
   const [slugError, setSlugError] = useState<string | null>(null);
-  const [locale, setLocale] = useState<EditorLocale>(
-    initialLocale === 'th-TH' ? 'th-TH' : 'en-US'
-  );
+  const [locale, setLocale] = useState<EditorLocale>(initialLocale ?? 'en-US');
   const [localeChanging, setLocaleChanging] = useState(false);
   const [localeError, setLocaleError] = useState<string | null>(null);
   const [metaTitle, setMetaTitle] = useState(initialSeo?.metaTitle ?? '');
@@ -214,6 +221,15 @@ export function BlockEditor({
               accept="image/png,image/jpeg,image/webp"
               onChange={(e) => void handleImageUpload(e.target.files?.[0])}
             />
+            {mediaLibrary.length > 0 && (
+              <button
+                type="button"
+                className="cms-btn"
+                onClick={() => setLibraryOpen((o) => !o)}
+              >
+                {libraryOpen ? 'Close library' : 'Insert from library'}
+              </button>
+            )}
           </>
         )}
 
@@ -255,6 +271,33 @@ export function BlockEditor({
 
       <div className="cms-editor-layout">
         <div className="cms-editor-canvas">
+          {libraryOpen && orgId && (
+            <div className="cms-panel" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              {mediaLibrary
+                .filter((m) => m.mimeType.startsWith('image/'))
+                .map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    className="cms-btn cms-btn-sm"
+                    style={{ padding: 4, display: 'grid', gap: 4 }}
+                    onClick={() => {
+                      setBlocks((prev) => [
+                        ...prev,
+                        { id: crypto.randomUUID(), type: 'image', data: { mediaId: m.id, alt: 'Library image' } },
+                      ]);
+                      setLibraryOpen(false);
+                    }}
+                  >
+                    <img
+                      src={`${API_BASE}/api/v1/media/${m.id}?orgId=${encodeURIComponent(orgId)}`}
+                      alt=""
+                      style={{ width: 64, height: 48, objectFit: 'cover', borderRadius: 4 }}
+                    />
+                  </button>
+                ))}
+            </div>
+          )}
           {blocks.length === 0 ? (
             <div className="cms-panel cms-empty-state">
               <p className="cms-empty-title">Document has no blocks</p>
@@ -441,8 +484,11 @@ export function BlockEditor({
                 });
               }}
             >
-              <option value="en-US">English (en-US)</option>
-              <option value="th-TH">Thai (th-TH)</option>
+              {localeOptions.map((code) => (
+                <option key={code} value={code}>
+                  {code === 'en-US' ? 'English (en-US)' : code === 'th-TH' ? 'Thai (th-TH)' : code}
+                </option>
+              ))}
             </select>
             {localeError ? (
               <span role="alert" className="cms-hint" style={{ color: 'var(--danger-ink)' }}>

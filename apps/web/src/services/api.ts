@@ -85,11 +85,106 @@ export interface ApiKeySummary {
   createdAt: string;
 }
 
+export interface MediaAssetSummary {
+  id: string;
+  storageKey: string;
+  mimeType: string;
+  sizeBytes: number;
+  publishedInUse: boolean;
+  createdAt: string;
+}
+
+export interface OrgLocale {
+  id: string;
+  localeCode: string;
+  isDefault: boolean;
+}
+
+export interface OrgMemberSummary {
+  id: string;
+  userId: string;
+  email: string;
+  status: string;
+  createdAt: string;
+  roles: Array<{ id: string; name: string }>;
+}
+
+export interface OrgRoleSummary {
+  id: string;
+  name: string;
+  isSystem: boolean;
+}
+
+export interface WebhookEndpointSummary {
+  id: string;
+  url: string;
+  eventsJson: string[];
+  isActive: boolean;
+  createdAt: string;
+}
+
+export interface WebhookDeliverySummary {
+  id: string;
+  endpointId: string;
+  eventType: string;
+  status: string;
+  attempts: number;
+  createdAt: string;
+}
+
 export const cmsApi = {
   listOrganizations: () =>
     apiFetch<Array<{ id: string; name: string; slug: string }>>('/api/v1/organizations', DEFAULT_ORG_ID),
+  listLocales: (orgId: string) =>
+    apiFetch<OrgLocale[]>('/api/v1/organizations/locales', orgId),
+  createLocale: (orgId: string, localeCode: string) =>
+    apiFetch<OrgLocale>('/api/v1/organizations/locales', orgId, {
+      method: 'POST',
+      body: JSON.stringify({ localeCode }),
+    }),
+  listMembers: (orgId: string) =>
+    apiFetch<{ members: OrgMemberSummary[]; roles: OrgRoleSummary[] }>(
+      '/api/v1/organizations/members',
+      orgId
+    ),
+  assignMemberRole: (orgId: string, memberId: string, roleId: string) =>
+    apiFetch<{ memberId: string; roleId: string; roleName: string }>(
+      `/api/v1/organizations/members/${memberId}/role`,
+      orgId,
+      { method: 'PUT', body: JSON.stringify({ roleId }) }
+    ),
   listContentTypes: (orgId: string) =>
     apiFetch<Array<{ id: string; name: string }>>('/api/v1/contents/types', orgId),
+  createContentType: (orgId: string, name: string) =>
+    apiFetch<{ id: string; name: string }>('/api/v1/organizations/content-types', orgId, {
+      method: 'POST',
+      body: JSON.stringify({ name }),
+    }),
+  listMedia: (orgId: string) => apiFetch<MediaAssetSummary[]>('/api/v1/media', orgId),
+  deleteMedia: (orgId: string, id: string) =>
+    apiFetch<{ id: string; deleted: boolean }>(`/api/v1/media/${id}`, orgId, {
+      method: 'DELETE',
+    }),
+  listWebhooks: (orgId: string) =>
+    apiFetch<{ endpoints: WebhookEndpointSummary[]; deliveries: WebhookDeliverySummary[] }>(
+      '/api/v1/webhooks',
+      orgId
+    ),
+  createWebhook: (orgId: string, url: string, events: Array<'workflow.publish' | 'workflow.unpublish'>) =>
+    apiFetch<WebhookEndpointSummary>('/api/v1/webhooks', orgId, {
+      method: 'POST',
+      body: JSON.stringify({ url, events }),
+    }),
+  deleteWebhook: (orgId: string, id: string) =>
+    apiFetch<{ id: string; deleted: boolean }>(`/api/v1/webhooks/${id}`, orgId, {
+      method: 'DELETE',
+    }),
+  dispatchWebhookDelivery: (orgId: string, deliveryId: string) =>
+    apiFetch<{ id: string; status: string; attempts: number }>(
+      `/api/v1/webhooks/deliveries/${deliveryId}/dispatch`,
+      orgId,
+      { method: 'POST' }
+    ),
   listContents: (
     orgId: string,
     params?: { limit?: number; offset?: number; cursor?: string; q?: string; status?: string }

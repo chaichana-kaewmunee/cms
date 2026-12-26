@@ -5,12 +5,20 @@ import { StatusBadge } from '../components/StatusBadge';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { ContentPreviewModal } from '../components/ContentPreviewModal';
 import type { NoticeMessage } from '../components/AlertBanner';
-import { cmsApi, type ContentStatusCounts, type ContentSummary } from '../services/api';
+import {
+  cmsApi,
+  type ContentStatusCounts,
+  type ContentSummary,
+  type MediaAssetSummary,
+  type OrgLocale,
+} from '../services/api';
 
 interface ContentPageProps {
   orgId: string;
   currentUserId?: string;
   contentTypeId: string | null;
+  availableLocales: OrgLocale[];
+  mediaLibrary: MediaAssetSummary[];
   contents: ContentSummary[];
   counts: ContentStatusCounts | null;
   search: string;
@@ -45,6 +53,8 @@ export function ContentPage({
   orgId,
   currentUserId,
   contentTypeId,
+  availableLocales,
+  mediaLibrary,
   contents,
   counts,
   search,
@@ -201,6 +211,8 @@ export function ContentPage({
           orgId={orgId}
           initialSlug={isEdit ? editing.slug : ''}
           initialLocale={isEdit ? editing.locale : 'en-US'}
+          availableLocales={availableLocales.map((l) => l.localeCode)}
+          mediaLibrary={mediaLibrary}
           initialSeo={isEdit ? editing.seo : null}
           initialDocument={isEdit ? editing.document : undefined}
           saving={saving}

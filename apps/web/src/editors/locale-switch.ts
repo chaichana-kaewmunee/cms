@@ -1,4 +1,4 @@
-export type EditorLocale = 'en-US' | 'th-TH';
+export type EditorLocale = string;
 
 export interface LocaleSwitchOutcome {
   locale: EditorLocale;

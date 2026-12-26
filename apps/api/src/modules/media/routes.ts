@@ -1,5 +1,5 @@
 import { Elysia, t } from 'elysia';
-import { and, eq } from 'drizzle-orm';
+import { and, desc, eq, inArray } from 'drizzle-orm';
 import { db } from '../../db';
 import { apiKeys, auditLogs, mediaAssets, publishedContentMedia } from '../../db/schema';
 import { withTenantContext } from '../../db/tenant-context';
@@ -11,6 +11,147 @@ import { MAX_UPLOAD_BYTES, validateMediaUpload } from './validator';
 import { deleteMediaObject, readMediaObject, storeMediaObject } from './storage';
 
 export const mediaRoutes = new Elysia({ prefix: '/api/v1/media' })
+  .get(
+    '/',
+    async ({ cookie, headers, set }) => {
+      const requestId = crypto.randomUUID();
+      const ctx = await resolveAuthContext(cookie, headers);
+      if (!ctx) {
+        set.status = 401;
+        return {
+          success: false as const,
+          error: { code: 'UNAUTHORIZED', message: 'Authentication and tenant context required' },
+          meta: { requestId },
+        };
+      }
+      if (!hasPermission(ctx, 'content:read')) {
+        set.status = 403;
+        return {
+          success: false as const,
+          error: { code: 'FORBIDDEN', message: 'Insufficient permissions' },
+          meta: { requestId },
+        };
+      }
+
+      const data = await withTenantContext(db, ctx.organizationId, async (tx) => {
+        const rows = await tx
+          .select({
+            id: mediaAssets.id,
+            storageKey: mediaAssets.storageKey,
+            mimeType: mediaAssets.mimeType,
+            sizeBytes: mediaAssets.sizeBytes,
+            createdAt: mediaAssets.createdAt,
+          })
+          .from(mediaAssets)
+          .where(eq(mediaAssets.organizationId, ctx.organizationId))
+          .orderBy(desc(mediaAssets.createdAt))
+          .limit(100);
+
+        if (rows.length === 0) return [];
+        const refs = await tx
+          .select({ mediaId: publishedContentMedia.mediaId })
+          .from(publishedContentMedia)
+          .where(
+            and(
+              eq(publishedContentMedia.organizationId, ctx.organizationId),
+              inArray(
+                publishedContentMedia.mediaId,
+                rows.map((r) => r.id)
+              )
+            )
+          );
+        const publishedIds = new Set(refs.map((r) => r.mediaId));
+        return rows.map((r) => ({ ...r, publishedInUse: publishedIds.has(r.id) }));
+      });
+
+      return { success: true as const, data, meta: { requestId } };
+    },
+    { detail: { tags: ['Content'], summary: 'List media assets for organization' } }
+  )
+  .delete(
+    '/:id',
+    async ({ params, cookie, headers, set }) => {
+      const requestId = crypto.randomUUID();
+      const ctx = await resolveAuthContext(cookie, headers);
+      if (!ctx) {
+        set.status = 401;
+        return {
+          success: false as const,
+          error: { code: 'UNAUTHORIZED', message: 'Authentication and tenant context required' },
+          meta: { requestId },
+        };
+      }
+      if (!hasPermission(ctx, 'content:delete')) {
+        set.status = 403;
+        return {
+          success: false as const,
+          error: { code: 'FORBIDDEN', message: 'Insufficient permissions' },
+          meta: { requestId },
+        };
+      }
+
+      const result = await withTenantContext(db, ctx.organizationId, async (tx) => {
+        const [asset] = await tx
+          .select({ id: mediaAssets.id, storageKey: mediaAssets.storageKey, mimeType: mediaAssets.mimeType })
+          .from(mediaAssets)
+          .where(and(eq(mediaAssets.id, params.id), eq(mediaAssets.organizationId, ctx.organizationId)))
+          .limit(1);
+        if (!asset) {
+          return { ok: false as const, status: 404 as const, code: 'NOT_FOUND', message: 'Media asset not found' };
+        }
+
+        const [inUse] = await tx
+          .select({ mediaId: publishedContentMedia.mediaId })
+          .from(publishedContentMedia)
+          .where(
+            and(
+              eq(publishedContentMedia.organizationId, ctx.organizationId),
+              eq(publishedContentMedia.mediaId, asset.id)
+            )
+          )
+          .limit(1);
+        if (inUse) {
+          return {
+            ok: false as const,
+            status: 409 as const,
+            code: 'CONFLICT',
+            message: 'Cannot delete media asset referenced by published content',
+          };
+        }
+
+        await tx
+          .delete(mediaAssets)
+          .where(and(eq(mediaAssets.id, asset.id), eq(mediaAssets.organizationId, ctx.organizationId)));
+
+        await tx.insert(auditLogs).values({
+          organizationId: ctx.organizationId,
+          actorId: ctx.userId,
+          action: 'media.delete',
+          resourceType: 'media',
+          resourceId: asset.id,
+          metadataJson: { storageKey: asset.storageKey, mime: asset.mimeType },
+        });
+
+        return { ok: true as const, storageKey: asset.storageKey, id: asset.id };
+      });
+
+      if (!result.ok) {
+        set.status = result.status;
+        return {
+          success: false as const,
+          error: { code: result.code, message: result.message },
+          meta: { requestId },
+        };
+      }
+
+      await deleteMediaObject(result.storageKey).catch(() => {});
+      return { success: true as const, data: { id: result.id, deleted: true }, meta: { requestId } };
+    },
+    {
+      detail: { tags: ['Content'], summary: 'Delete unused media asset' },
+      params: t.Object({ id: t.String({ format: 'uuid' }) }),
+    }
+  )
   .post(
     '/upload',
     async ({ request, cookie, headers, set }) => {

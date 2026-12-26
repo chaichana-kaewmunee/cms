@@ -18,6 +18,7 @@ import { publicSeoRoutes } from './modules/seo/routes';
 import { mediaRoutes } from './modules/media/routes';
 import { organizationRoutes } from './modules/organizations/routes';
 import { uiSettingsRoutes } from './modules/ui-settings/routes';
+import { webhookRoutes } from './modules/webhooks/routes';
 
 export function createApp() {
 const baseApp = new Elysia()
@@ -105,6 +106,7 @@ const baseApp = new Elysia()
   .use(mediaRoutes)
   .use(organizationRoutes)
   .use(uiSettingsRoutes)
+  .use(webhookRoutes)
   .get(
     '/api/v1/health',
     async ({ set }) => {
