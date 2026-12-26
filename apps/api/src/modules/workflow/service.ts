@@ -15,6 +15,7 @@ import {
   type WorkflowAction,
   type WorkflowStatus,
 } from './state-machine';
+import { invalidatePublicTenantCache } from '../seo/cache';
 
 export type WorkflowServiceResult =
   | { ok: true; data: { id: string; status: WorkflowStatus } }
@@ -232,6 +233,11 @@ export class WorkflowService {
           ok: true as const,
           data: { id: content.id, status: evaluation.nextStatus },
         };
+      }).then(async (res) => {
+        if (res.ok && (action === 'publish' || action === 'unpublish')) {
+          await invalidatePublicTenantCache(ctx.organizationId);
+        }
+        return res;
       });
     } catch (err: unknown) {
       const e = err as { code?: string; cause?: { code?: string } };

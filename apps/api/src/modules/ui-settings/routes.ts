@@ -10,6 +10,13 @@ import { apiKeys, auditLogs, organizationUiSettings } from '../../db/schema';
 import { withTenantContext } from '../../db/tenant-context';
 import { resolveAuthContext } from '../../middleware/auth';
 import { resolvePublicTenant } from '../seo/routes';
+import {
+  PUBLIC_CACHE_TTL,
+  buildThemeCacheKey,
+  getCachedJson,
+  invalidatePublicThemeCache,
+  setCachedJson,
+} from '../seo/cache';
 import { hasPermission } from '../rbac/policy';
 
 function normalizeStoredTheme(stored: unknown): UiThemeSettings {
@@ -126,6 +133,7 @@ export const uiSettingsRoutes = new Elysia({ prefix: '/api/v1' })
         return validation.settings;
       });
 
+      await invalidatePublicThemeCache(ctx.organizationId);
       return { success: true as const, data: saved, meta: { requestId } };
     },
     {
@@ -147,6 +155,13 @@ export const uiSettingsRoutes = new Elysia({ prefix: '/api/v1' })
         };
       }
 
+      const themeCacheKey = buildThemeCacheKey(tenant.orgId);
+      const cachedTheme = await getCachedJson<UiThemeSettings>(tenant.orgId, themeCacheKey);
+      if (cachedTheme) {
+        set.headers['x-cache'] = 'HIT';
+        return { success: true as const, data: cachedTheme, meta: { requestId } };
+      }
+
       const row = await withTenantContext(db, tenant.orgId, async (tx) => {
         if (tenant.apiKeyId) {
           await tx
@@ -164,6 +179,8 @@ export const uiSettingsRoutes = new Elysia({ prefix: '/api/v1' })
       });
 
       const theme = row ? normalizeStoredTheme(row.themeJson) : DEFAULT_UI_THEME;
+      await setCachedJson(tenant.orgId, themeCacheKey, theme, PUBLIC_CACHE_TTL.theme);
+      set.headers['x-cache'] = 'MISS';
       return { success: true as const, data: theme, meta: { requestId } };
     },
     { detail: { tags: ['System'], summary: 'Get public organization UI theme tokens' } }

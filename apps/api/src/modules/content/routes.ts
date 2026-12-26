@@ -89,6 +89,7 @@ export const contentRoutes = new Elysia({ prefix: '/api/v1/contents' })
       const res = await contentService.list(ctx, {
         limit: Number.isFinite(limit) ? limit : undefined,
         offset: Number.isFinite(offset) ? offset : undefined,
+        cursor: query.cursor,
       });
       if (!res.ok) {
         set.status = mapErrorStatus(res.code);
@@ -99,13 +100,22 @@ export const contentRoutes = new Elysia({ prefix: '/api/v1/contents' })
         };
       }
 
-      return { success: true as const, data: res.data, meta: { requestId } };
+      return {
+        success: true as const,
+        data: res.data,
+        meta: {
+          requestId,
+          hasMore: res.meta?.hasMore ?? false,
+          nextCursor: res.meta?.nextCursor ?? null,
+        },
+      };
     },
     {
-      detail: { tags: ['Content'], summary: 'List contents for organization' },
+      detail: { tags: ['Content'], summary: 'List contents for organization (supports keyset cursor)' },
       query: t.Object({
         limit: t.Optional(t.String()),
         offset: t.Optional(t.String()),
+        cursor: t.Optional(t.String({ maxLength: 256 })),
       }),
     }
   )

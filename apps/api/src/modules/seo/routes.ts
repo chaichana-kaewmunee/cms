@@ -11,6 +11,13 @@ import {
 } from '../../db/schema';
 import { buildSitemapXml, isValidLocaleCode } from './validator';
 import { resolveApiKeyContext } from '../../middleware/api-key-auth';
+import {
+  PUBLIC_CACHE_TTL,
+  buildContentCacheKey,
+  buildSitemapCacheKey,
+  getCachedJson,
+  setCachedJson,
+} from './cache';
 
 export async function resolvePublicTenant(
   headers: Record<string, string | undefined>,
@@ -99,6 +106,17 @@ export const publicSeoRoutes = new Elysia({ prefix: '/api/v1/public' })
         };
       }
 
+      const cacheKey = buildContentCacheKey(tenant.orgId, params.locale, params.slug);
+      const cached = await getCachedJson<{
+        localization: typeof contentLocalizations.$inferSelect;
+        seo: typeof seoMetadata.$inferSelect | null;
+        document: unknown;
+      }>(tenant.orgId, cacheKey);
+      if (cached) {
+        set.headers['x-cache'] = 'HIT';
+        return { success: true as const, data: cached, meta: { requestId } };
+      }
+
       const result = await withTenantContext(db, tenant.orgId, async (tx) => {
         if (tenant.apiKeyId) {
           await tx
@@ -164,6 +182,8 @@ export const publicSeoRoutes = new Elysia({ prefix: '/api/v1/public' })
         };
       }
 
+      await setCachedJson(tenant.orgId, cacheKey, result, PUBLIC_CACHE_TTL.content);
+      set.headers['x-cache'] = 'MISS';
       return { success: true as const, data: result, meta: { requestId } };
     },
     { detail: { tags: ['Content'], summary: 'Get published localized content by slug' } }
@@ -175,6 +195,14 @@ export const publicSeoRoutes = new Elysia({ prefix: '/api/v1/public' })
       if (!tenant.ok) {
         set.status = tenant.status;
         return tenant.message;
+      }
+
+      const sitemapCacheKey = buildSitemapCacheKey(tenant.orgId);
+      const cachedXml = await getCachedJson<string>(tenant.orgId, sitemapCacheKey);
+      if (cachedXml !== null) {
+        set.headers['content-type'] = 'application/xml; charset=utf-8';
+        set.headers['x-cache'] = 'HIT';
+        return cachedXml;
       }
 
       const baseUrl = process.env.PUBLIC_BASE_URL ?? 'https://example.com';
@@ -202,10 +230,13 @@ export const publicSeoRoutes = new Elysia({ prefix: '/api/v1/public' })
           );
       });
 
-      set.headers['content-type'] = 'application/xml; charset=utf-8';
-      return buildSitemapXml(
+      const xml = buildSitemapXml(
         published.map((p) => ({ loc: `${baseUrl}/${p.locale}/${p.slug}` }))
       );
+      await setCachedJson(tenant.orgId, sitemapCacheKey, xml, PUBLIC_CACHE_TTL.sitemap);
+      set.headers['content-type'] = 'application/xml; charset=utf-8';
+      set.headers['x-cache'] = 'MISS';
+      return xml;
     },
     { detail: { tags: ['Content'], summary: 'Generate XML sitemap for published content' } }
   );

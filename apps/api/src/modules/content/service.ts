@@ -1,7 +1,9 @@
-import { and, asc, desc, eq, inArray } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, lt, or } from 'drizzle-orm';
 import { validateBlockDocument, type BlockDocument } from '@secure-cms/shared';
 import { type Database } from '../../db';
 import { withTenantContext } from '../../db/tenant-context';
+import { decodeCursor, encodeCursor } from '../../utils/cursor';
+import { invalidatePublicTenantCache } from '../seo/cache';
 import {
   auditLogs,
   contentLocalizations,
@@ -40,6 +42,12 @@ export interface UpdateContentInput extends SeoAndLocaleFields {
 export interface ListContentsOptions {
   limit?: number;
   offset?: number;
+  cursor?: string;
+}
+
+export interface ListContentsMeta {
+  hasMore: boolean;
+  nextCursor: string | null;
 }
 
 export type ServiceResult<T> =
@@ -116,25 +124,49 @@ export class ContentService {
   async list(
     ctx: AuthContext,
     options: ListContentsOptions = {}
-  ): Promise<ServiceResult<typeof contents.$inferSelect[]>> {
+  ): Promise<
+    ServiceResult<typeof contents.$inferSelect[]> & { meta?: ListContentsMeta }
+  > {
     if (!hasPermission(ctx, 'content:read')) {
       return { ok: false, code: 'FORBIDDEN', message: 'Insufficient permissions' };
     }
 
     const limit = Math.min(Math.max(options.limit ?? 25, 1), 100);
-    const offset = Math.max(options.offset ?? 0, 0);
+    const decoded = options.cursor ? decodeCursor(options.cursor) : null;
+    if (options.cursor && !decoded) {
+      return { ok: false, code: 'VALIDATION_ERROR', message: 'Invalid pagination cursor' };
+    }
+    const offset = decoded ? 0 : Math.max(options.offset ?? 0, 0);
 
-    const rows = await withTenantContext(this.db, ctx.organizationId, (tx) =>
-      tx
+    const rows = await withTenantContext(this.db, ctx.organizationId, (tx) => {
+      const baseWhere = decoded
+        ? and(
+            eq(contents.organizationId, ctx.organizationId),
+            or(
+              lt(contents.updatedAt, new Date(decoded.timestamp)),
+              and(
+                eq(contents.updatedAt, new Date(decoded.timestamp)),
+                lt(contents.id, decoded.id)
+              )
+            )
+          )
+        : eq(contents.organizationId, ctx.organizationId);
+
+      return tx
         .select()
         .from(contents)
-        .where(eq(contents.organizationId, ctx.organizationId))
-        .orderBy(desc(contents.updatedAt))
-        .limit(limit)
-        .offset(offset)
-    );
+        .where(baseWhere)
+        .orderBy(desc(contents.updatedAt), desc(contents.id))
+        .limit(limit + 1)
+        .offset(offset);
+    });
 
-    return { ok: true, data: rows };
+    const hasMore = rows.length > limit;
+    const items = hasMore ? rows.slice(0, limit) : rows;
+    const last = items[items.length - 1];
+    const nextCursor = hasMore && last ? encodeCursor(last.updatedAt, last.id) : null;
+
+    return { ok: true, data: items, meta: { hasMore, nextCursor } };
   }
 
   private validateLocaleAndSeo(
@@ -723,6 +755,11 @@ export class ContentService {
       });
 
       return { ok: true as const, data: { id: existing.id, deleted: true as const } };
+    }).then(async (res) => {
+      if (res.ok) {
+        await invalidatePublicTenantCache(ctx.organizationId);
+      }
+      return res;
     });
   }
 }
