@@ -1,25 +1,26 @@
 import { expect, type Page } from '@playwright/test';
 
-const API_BASE = process.env.E2E_API_URL ?? 'http://localhost:3000';
+export function waitForSeededOrganizationId(page: Page): Promise<string> {
+  return page
+    .waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname === '/api/v1/organizations' &&
+        response.request().method() === 'GET'
+    )
+    .then(async (response) => {
+      const body = await response.text();
+      expect(response.ok(), `Organization lookup failed: ${body}`).toBe(true);
 
-export async function getSeededOrganizationId(page: Page): Promise<string> {
-  await expect(page.getByRole('heading', { name: 'Content', exact: true })).toBeVisible();
+      const payload = JSON.parse(body) as {
+        data: Array<{ id: string; slug: string }>;
+      };
+      const organization = payload.data.find((item) => item.slug === 'acme-editorial');
+      if (!organization) {
+        throw new Error(
+          'Seeded acme-editorial organization was not returned for the signed-in user.'
+        );
+      }
 
-  const response = await page.evaluate(async (apiBase) => {
-    const result = await fetch(`${apiBase}/api/v1/organizations`, {
-      credentials: 'include',
+      return organization.id;
     });
-    return { status: result.status, body: await result.text() };
-  }, API_BASE);
-  expect(response.status, `Organization lookup failed: ${response.body}`).toBe(200);
-
-  const payload = JSON.parse(response.body) as {
-    data: Array<{ id: string; slug: string }>;
-  };
-  const organization = payload.data.find((item) => item.slug === 'acme-editorial');
-  if (!organization) {
-    throw new Error('Seeded acme-editorial organization was not returned for the signed-in user.');
-  }
-
-  return organization.id;
 }

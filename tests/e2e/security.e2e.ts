@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { getSeededOrganizationId } from './helpers';
+import { waitForSeededOrganizationId } from './helpers';
 
 const API_BASE = process.env.E2E_API_URL ?? 'http://localhost:3000';
 
@@ -28,6 +28,7 @@ test.describe('Security & Editorial Lifecycle Regression', () => {
     try {
       await page.setViewportSize({ width: 1280, height: 800 });
       await page.goto('/login');
+      const seededOrgIdPromise = waitForSeededOrganizationId(page);
 
       // 1. Author creates a new draft with SEO metadata
       await page.getByLabel('Email address').fill('author@acme.local');
@@ -59,7 +60,7 @@ test.describe('Security & Editorial Lifecycle Regression', () => {
       await page.getByLabel('Password').fill('SecureCms@2026!');
       await page.getByRole('button', { name: 'Sign in' }).click();
 
-      const seededOrgId = await getSeededOrganizationId(page);
+      const seededOrgId = await seededOrgIdPromise;
       await page.getByRole('button', { name: 'Approval queue' }).click();
       const ownerRow = page.locator('tr', { hasText: slug });
       await ownerRow.getByRole('button', { name: 'Approve' }).click();

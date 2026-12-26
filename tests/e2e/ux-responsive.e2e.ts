@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { getSeededOrganizationId } from './helpers';
+import { waitForSeededOrganizationId } from './helpers';
 
 const API_BASE = process.env.E2E_API_URL ?? 'http://localhost:3000';
 
@@ -59,12 +59,13 @@ test.describe('Enterprise UX, Accessibility & Responsive Layout', () => {
   }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto('/login');
+    const seededOrgIdPromise = waitForSeededOrganizationId(page);
 
     await page.getByLabel('Email address').fill('owner@acme.local');
     await page.getByLabel('Password').fill('SecureCms@2026!');
     await page.getByRole('button', { name: 'Sign in' }).click();
 
-    const seededOrgId = await getSeededOrganizationId(page);
+    const seededOrgId = await seededOrgIdPromise;
     await page.getByRole('button', { name: 'Appearance & UX' }).click();
     await expect(page.getByRole('heading', { name: 'Appearance & UX studio' })).toBeVisible();
 
