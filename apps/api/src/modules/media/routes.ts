@@ -173,7 +173,11 @@ export const mediaRoutes = new Elysia({ prefix: '/api/v1/media' })
         if (!row) return null;
 
         // Public / API-key callers may ONLY read media referenced in a live published revision.
+        // Uses JSONB containment (@>) backed by GIN (jsonb_path_ops) instead of ::text LIKE full scans.
         if (!ctx) {
+          const blockProbe = JSON.stringify({
+            blocks: [{ type: 'image', data: { mediaId: row.id } }],
+          });
           const [publishedRef] = await tx
             .select({ id: contents.id })
             .from(contents)
@@ -182,7 +186,14 @@ export const mediaRoutes = new Elysia({ prefix: '/api/v1/media' })
               and(
                 eq(contents.organizationId, targetOrgId),
                 isNotNull(contents.publishedRevisionId),
-                sql`(${contentRevisions.documentJson}::text LIKE ${`%"mediaId":"${row.id}"%`} OR ${contentRevisions.metadataJson}::text LIKE ${`%"mediaId":"${row.id}"%`})`
+                sql`(
+                  ${contentRevisions.documentJson} @> ${blockProbe}::jsonb
+                  OR EXISTS (
+                    SELECT 1
+                    FROM jsonb_each(COALESCE(${contentRevisions.metadataJson} -> 'localizations', '{}'::jsonb)) AS loc
+                    WHERE (loc.value -> 'document') @> ${blockProbe}::jsonb
+                  )
+                )`
               )
             )
             .limit(1);
