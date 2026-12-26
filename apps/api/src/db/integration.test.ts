@@ -11,7 +11,8 @@ import { WorkflowService } from '../modules/workflow/service';
 import { resolvePublicTenant } from '../modules/seo/routes';
 import { generateApiKey } from '../modules/api-keys/service';
 import { SYSTEM_ROLE_PERMISSIONS } from '../modules/rbac/policy';
-import { createApp } from '../index';
+import { Elysia } from 'elysia';
+import { contentRoutes } from '../modules/content/routes';
 
 const runIntegration = process.env.RUN_DB_INTEGRATION === '1';
 
@@ -419,7 +420,9 @@ describe.skipIf(!runIntegration)('PostgreSQL RLS & Least-Privilege Integrity Int
       VALUES (${seededUserId}, ${hashSessionToken(rawToken)}, NOW() + INTERVAL '1 hour')
     `;
     try {
-      const app = createApp();
+      // Mount contentRoutes directly so this contract test is isolated from
+      // security.test.ts exhausting the shared Redis 'local' IP rate-limit bucket.
+      const app = new Elysia().use(contentRoutes);
       const res = await app.handle(
         new Request(`http://localhost/api/v1/contents/${crypto.randomUUID()}`, {
           method: 'PATCH',
