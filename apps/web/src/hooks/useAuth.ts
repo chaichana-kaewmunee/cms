@@ -5,6 +5,7 @@ export interface AuthUser {
   userId: string;
   email: string;
   permissions?: string[];
+  syncedOrgId?: string;
 }
 
 export type AuthState =
@@ -14,14 +15,14 @@ export type AuthState =
 
 const API_BASE = import.meta.env.VITE_API_URL ?? 'http://localhost:3000';
 
-export function useAuth() {
+export function useAuth(orgId: string = DEFAULT_ORG_ID) {
   const [state, setState] = useState<AuthState>({ status: 'loading', user: null });
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (targetOrgId: string = orgId) => {
     try {
       const res = await fetch(`${API_BASE}/api/v1/auth/me`, {
         credentials: 'include',
-        headers: { 'x-organization-id': DEFAULT_ORG_ID },
+        headers: { 'x-organization-id': targetOrgId },
       });
       if (!res.ok) {
         setState({ status: 'unauthenticated', user: null });
@@ -29,37 +30,44 @@ export function useAuth() {
       }
       const json = (await res.json()) as { success: boolean; data?: AuthUser };
       if (json.success && json.data) {
-        setState({ status: 'authenticated', user: json.data });
+        setState({
+          status: 'authenticated',
+          user: { ...json.data, syncedOrgId: targetOrgId },
+        });
       } else {
         setState({ status: 'unauthenticated', user: null });
       }
     } catch {
       setState({ status: 'unauthenticated', user: null });
     }
-  }, []);
+  }, [orgId]);
 
   useEffect(() => {
-    void refresh();
-  }, [refresh]);
+    void refresh(orgId);
+  }, [refresh, orgId]);
 
   const login = async (email: string, password: string): Promise<string | null> => {
-    const res = await fetch(`${API_BASE}/api/v1/auth/login`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      credentials: 'include',
-      body: JSON.stringify({ email, password }),
-    });
-    const json = (await res.json()) as {
-      success: boolean;
-      data?: AuthUser;
-      error?: { message: string };
-    };
-    if (!res.ok || !json.success || !json.data) {
-      return json.error?.message ?? 'Invalid credentials';
+    try {
+      const res = await fetch(`${API_BASE}/api/v1/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ email, password }),
+      });
+      const json = (await res.json()) as {
+        success: boolean;
+        data?: AuthUser;
+        error?: { message: string };
+      };
+      if (!res.ok || !json.success || !json.data) {
+        return json.error?.message ?? 'Invalid email or password.';
+      }
+      setState({ status: 'authenticated', user: json.data });
+      await refresh(orgId);
+      return null;
+    } catch {
+      return 'Unable to reach the authentication server. Check your connection and try again.';
     }
-    setState({ status: 'authenticated', user: json.data });
-    void refresh();
-    return null;
   };
 
   const logout = async () => {

@@ -1,8 +1,22 @@
-import { useCallback, useEffect, useState } from 'react';
-import { BlockEditor } from './editors/BlockEditor';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { DEFAULT_UI_THEME, type UiThemeSettings } from '@secure-cms/shared';
 import { useAuth } from './hooks/useAuth';
 import { ProtectedRoute } from './components/ProtectedRoute';
+import { AlertBanner, type NoticeMessage } from './components/AlertBanner';
 import { LoginPage } from './pages/LoginPage';
+import { ContentPage } from './pages/ContentPage';
+import { WorkflowPage } from './pages/WorkflowPage';
+import { AuditPage } from './pages/AuditPage';
+import { ApiKeysPage } from './pages/ApiKeysPage';
+import { AppearancePage } from './pages/AppearancePage';
+import {
+  applyUiThemeToDom,
+  clearPersonalOverrides,
+  loadPersonalOverrides,
+  resolveEffectiveColorMode,
+  savePersonalOverrides,
+  type PersonalUiOverrides,
+} from './utils/applyTheme';
 import {
   cmsApi,
   DEFAULT_ORG_ID,
@@ -11,553 +25,501 @@ import {
   type ContentSummary,
 } from './services/api';
 
-type NavSection = 'content' | 'workflow' | 'audit' | 'api-keys';
+type NavSection = 'content' | 'workflow' | 'audit' | 'api-keys' | 'appearance';
+
+const SECTION_LABELS: Record<NavSection, string> = {
+  content: 'Content',
+  workflow: 'Approval queue',
+  audit: 'Audit log',
+  'api-keys': 'API keys',
+  appearance: 'Appearance & UX',
+};
 
 function pathToSection(path: string): NavSection {
   if (path === '/workflow') return 'workflow';
   if (path === '/audit') return 'audit';
   if (path === '/api-keys') return 'api-keys';
+  if (path === '/appearance') return 'appearance';
   return 'content';
 }
 
 export function App() {
-  const auth = useAuth();
-  const [path, setPath] = useState<string>(() => window.location.pathname);
   const [orgId, setOrgId] = useState(DEFAULT_ORG_ID);
+  const auth = useAuth(orgId);
+  const [path, setPath] = useState<string>(() => window.location.pathname);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+
+  const [orgTheme, setOrgTheme] = useState<UiThemeSettings>(DEFAULT_UI_THEME);
+  const [personalPrefs, setPersonalPrefs] = useState<PersonalUiOverrides>(() =>
+    loadPersonalOverrides()
+  );
+  const [savingOrgTheme, setSavingOrgTheme] = useState(false);
+
   const [orgs, setOrgs] = useState<Array<{ id: string; name: string; slug: string }>>([]);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<NoticeMessage | null>(null);
+  const [loadingData, setLoadingData] = useState(false);
+
   const [contents, setContents] = useState<ContentSummary[]>([]);
-  const [contentTypeId, setContentTypeId] = useState<string>(DEFAULT_ORG_ID);
+  const [contentTypeId, setContentTypeId] = useState<string | null>(null);
+  const [contentPage, setContentPage] = useState(0);
   const [logs, setLogs] = useState<AuditLogRow[]>([]);
+  const [auditPage, setAuditPage] = useState(0);
   const [apiKeysList, setApiKeysList] = useState<ApiKeySummary[]>([]);
-  const [previewText, setPreviewText] = useState<string | null>(null);
-  const [editing, setEditing] = useState<{
-    id: string;
-    document: import('@secure-cms/shared').BlockDocument;
-    revisionNumber: number;
-  } | null>(null);
-  const [keyName, setKeyName] = useState('');
-  const [createdSecret, setCreatedSecret] = useState<string | null>(null);
-  const [revokeId, setRevokeId] = useState('');
+
+  const CONTENT_PAGE_SIZE = 25;
+  const AUDIT_PAGE_SIZE = 50;
+
+  const effectiveTheme = useMemo<UiThemeSettings>(
+    () => ({
+      ...orgTheme,
+      colorMode: personalPrefs.colorMode ?? orgTheme.colorMode,
+      density: personalPrefs.density ?? orgTheme.density,
+      fontScale: personalPrefs.fontScale ?? orgTheme.fontScale,
+    }),
+    [orgTheme, personalPrefs]
+  );
+
+  useEffect(() => {
+    applyUiThemeToDom(effectiveTheme);
+  }, [effectiveTheme]);
+
+  const handleUpdatePersonalPrefs = useCallback((next: PersonalUiOverrides) => {
+    setPersonalPrefs(next);
+    savePersonalOverrides(next);
+  }, []);
+
+  const handleResetPersonalPrefs = useCallback(() => {
+    setPersonalPrefs({});
+    clearPersonalOverrides();
+  }, []);
 
   const navigate = useCallback((nextPath: string) => {
     if (window.location.pathname !== nextPath) {
       window.history.pushState(null, '', nextPath);
     }
     setPath(nextPath);
+    setMobileNavOpen(false);
     setNotice(null);
   }, []);
 
   useEffect(() => {
-    const onPopState = () => setPath(window.location.pathname);
+    const onPopState = () => {
+      setPath(window.location.pathname);
+      setMobileNavOpen(false);
+    };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
+  useEffect(() => {
+    if (!mobileNavOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMobileNavOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [mobileNavOpen]);
+
   const section = pathToSection(path);
   const perms = new Set(auth.user?.permissions ?? []);
   const canCreateContent = perms.has('content:create');
+  const canUpdateAny = perms.has('content:update');
+  const canUpdateOwn = perms.has('content:update_own');
+  const canDeleteAny = perms.has('content:delete');
+  const canDeleteOwn = perms.has('content:delete_own');
+  const canSubmitAny = canUpdateAny;
+  const canSubmitOwn = canCreateContent || canUpdateOwn;
+  const canSubmitWorkflow = canSubmitAny || canSubmitOwn;
   const canReview = perms.has('content:review');
   const canPublish = perms.has('content:publish');
+  const canAccessWorkflow = canSubmitWorkflow || canReview || canPublish;
   const canReadAudit = perms.has('audit:read');
   const canManageKeys = perms.has('apikey:manage');
+  const canManageOrg = perms.has('org:manage');
+
+  const isOrgPermissionsSynced = auth.user?.syncedOrgId === orgId;
+
+  const loadContents = useCallback(async () => {
+    setLoadingData(true);
+    const [typesRes, contentsRes] = await Promise.all([
+      cmsApi.listContentTypes(orgId),
+      cmsApi.listContents(orgId, {
+        limit: CONTENT_PAGE_SIZE,
+        offset: contentPage * CONTENT_PAGE_SIZE,
+      }),
+    ]);
+    setLoadingData(false);
+    setContentTypeId(typesRes.ok && typesRes.data[0] ? typesRes.data[0].id : null);
+    if (contentsRes.ok) {
+      setContents(contentsRes.data);
+    } else {
+      setNotice({ type: 'error', text: contentsRes.error });
+    }
+  }, [orgId, contentPage]);
+
+  const loadAuditLogs = useCallback(async () => {
+    setLoadingData(true);
+    const res = await cmsApi.listAuditLogs(orgId, {
+      limit: AUDIT_PAGE_SIZE,
+      offset: auditPage * AUDIT_PAGE_SIZE,
+    });
+    setLoadingData(false);
+    if (res.ok) {
+      setLogs(res.data);
+    } else {
+      setNotice({ type: 'error', text: res.error });
+    }
+  }, [orgId, auditPage]);
+
+  const loadApiKeys = useCallback(async () => {
+    setLoadingData(true);
+    const res = await cmsApi.listApiKeys(orgId);
+    setLoadingData(false);
+    if (res.ok) {
+      setApiKeysList(res.data);
+    } else {
+      setNotice({ type: 'error', text: res.error });
+    }
+  }, [orgId]);
 
   useEffect(() => {
     if (auth.status !== 'authenticated') return;
     void cmsApi.listOrganizations().then((res) => {
       if (res.ok && res.data.length > 0) {
         setOrgs(res.data);
+        if (!res.data.some((o) => o.id === orgId) && res.data[0]) {
+          setOrgId(res.data[0].id);
+        }
       }
     });
+    void cmsApi.getUiSettings(orgId).then((res) => {
+      if (res.ok) {
+        setOrgTheme(res.data);
+      }
+    });
+  }, [auth.status, orgId]);
+
+  useEffect(() => {
+    if (auth.status !== 'authenticated' || !isOrgPermissionsSynced) return;
     if (section === 'content' || section === 'workflow') {
-      void cmsApi.listContentTypes(orgId).then((res) => {
-        if (res.ok && res.data[0]) setContentTypeId(res.data[0].id);
-      });
-      void cmsApi.listContents(orgId).then((res) => {
-        if (res.ok) setContents(res.data);
-      });
-    } else if (section === 'audit') {
-      void cmsApi.listAuditLogs(orgId).then((res) => {
-        if (res.ok) setLogs(res.data);
-      });
-    } else if (section === 'api-keys') {
-      void cmsApi.listApiKeys(orgId).then((res) => {
-        if (res.ok) setApiKeysList(res.data);
-      });
+      void loadContents();
+    } else if (section === 'audit' && canReadAudit) {
+      void loadAuditLogs();
+    } else if (section === 'api-keys' && canManageKeys) {
+      void loadApiKeys();
     }
-  }, [auth.status, section, orgId]);
+  }, [
+    auth.status,
+    isOrgPermissionsSynced,
+    section,
+    canReadAudit,
+    canManageKeys,
+    loadContents,
+    loadAuditLogs,
+    loadApiKeys,
+  ]);
+
+  const handleSaveOrgTheme = async (nextTheme: UiThemeSettings) => {
+    setSavingOrgTheme(true);
+    const res = await cmsApi.updateUiSettings(orgId, nextTheme);
+    setSavingOrgTheme(false);
+    if (!res.ok) {
+      setNotice({ type: 'error', text: res.error });
+      return;
+    }
+    setOrgTheme(res.data);
+    setNotice({
+      type: 'success',
+      text: 'Saved organization-wide UX/UI theme and updated headless tokens.',
+    });
+  };
 
   if (path === '/login') {
     return <LoginPage onLogin={auth.login} onSuccess={() => navigate('/')} />;
   }
 
+  const activeOrgName = orgs.find((o) => o.id === orgId)?.name ?? 'Acme Editorial';
+  const resolvedColorMode = resolveEffectiveColorMode(effectiveTheme.colorMode);
+  const sidebarCollapsed = Boolean(personalPrefs.sidebarCollapsed);
+
   return (
     <ProtectedRoute auth={auth} onRedirect={navigate}>
-      <div className="cms-shell">
-        <aside className="cms-rail">
-          <div className="cms-brand">Secure CMS</div>
+      <a href="#main-workspace" className="cms-skip-link">
+        Skip to main content
+      </a>
+
+      <div className={`cms-shell ${sidebarCollapsed ? 'cms-shell-collapsed' : ''}`}>
+        {mobileNavOpen && (
+          <div
+            className="cms-mobile-backdrop"
+            aria-hidden="true"
+            onClick={() => setMobileNavOpen(false)}
+          />
+        )}
+
+        <aside
+          id="cms-sidebar"
+          className={`cms-rail ${mobileNavOpen ? 'cms-rail-open' : ''}`}
+          aria-label="Workspace navigation"
+        >
+          <div className="cms-rail-header">
+            <div className="cms-brand">
+              {effectiveTheme.brandName}
+              {effectiveTheme.brandSubtitle && (
+                <span className="cms-brand-sub">{effectiveTheme.brandSubtitle}</span>
+              )}
+            </div>
+          </div>
+
           <div className="cms-org-box">
-            <div style={{ fontSize: '0.75rem', color: '#94a3b8' }}>Organization</div>
+            <label htmlFor="org-switcher" className="cms-org-label">
+              Organization
+            </label>
             <select
-              aria-label="Organization"
+              id="org-switcher"
+              className="cms-org-select"
               value={orgId}
-              onChange={(e) => setOrgId(e.target.value)}
-              style={{
-                width: '100%',
-                marginTop: 4,
-                background: 'transparent',
-                color: '#ffffff',
-                border: 'none',
-                fontWeight: 600,
+              onChange={(e) => {
+                setOrgId(e.target.value);
+                setContentPage(0);
+                setAuditPage(0);
+                setContentTypeId(null);
+                setContents([]);
+                setLogs([]);
+                setApiKeysList([]);
+                setNotice(null);
               }}
             >
               {orgs.length === 0 ? (
-                <option value={orgId} style={{ color: '#0f172a' }}>
-                  Acme Editorial
-                </option>
+                <option value={orgId}>Acme Editorial</option>
               ) : (
                 orgs.map((o) => (
-                  <option key={o.id} value={o.id} style={{ color: '#0f172a' }}>
+                  <option key={o.id} value={o.id}>
                     {o.name}
                   </option>
                 ))
               )}
             </select>
           </div>
-          <nav className="cms-nav" aria-label="Primary">
+
+          <div>
+            <div className="cms-nav-group-label">Editorial</div>
+            <nav className="cms-nav" aria-label="Editorial">
+              <button
+                type="button"
+                className="cms-nav-item"
+                aria-current={section === 'content' ? 'page' : undefined}
+                onClick={() => navigate('/')}
+              >
+                <span>Content</span>
+              </button>
+              {canAccessWorkflow && (
+                <button
+                  type="button"
+                  className="cms-nav-item"
+                  aria-current={section === 'workflow' ? 'page' : undefined}
+                  onClick={() => navigate('/workflow')}
+                >
+                  <span>Approval queue</span>
+                </button>
+              )}
+            </nav>
+          </div>
+
+          <div>
+            <div className="cms-nav-group-label">Workspace & Security</div>
+            <nav className="cms-nav" aria-label="Workspace and security">
+              <button
+                type="button"
+                className="cms-nav-item"
+                aria-current={section === 'appearance' ? 'page' : undefined}
+                onClick={() => navigate('/appearance')}
+              >
+                <span>Appearance & UX</span>
+              </button>
+              {canReadAudit && (
+                <button
+                  type="button"
+                  className="cms-nav-item"
+                  aria-current={section === 'audit' ? 'page' : undefined}
+                  onClick={() => navigate('/audit')}
+                >
+                  <span>Audit log</span>
+                </button>
+              )}
+              {canManageKeys && (
+                <button
+                  type="button"
+                  className="cms-nav-item"
+                  aria-current={section === 'api-keys' ? 'page' : undefined}
+                  onClick={() => navigate('/api-keys')}
+                >
+                  <span>API keys</span>
+                </button>
+              )}
+            </nav>
+          </div>
+
+          <div className="cms-rail-footer">
             <button
               type="button"
               className="cms-nav-item"
-              aria-current={section === 'content' ? 'page' : undefined}
-              onClick={() => navigate('/')}
+              onClick={async () => {
+                await auth.logout();
+                navigate('/login');
+              }}
             >
-              Content
+              <span>Sign out</span>
             </button>
-            {(canReview || canPublish || perms.has('content:update_own') || perms.has('content:update')) && (
-              <button
-                type="button"
-                className="cms-nav-item"
-                aria-current={section === 'workflow' ? 'page' : undefined}
-                onClick={() => navigate('/workflow')}
-              >
-                Approval queue
-              </button>
-            )}
-            {canReadAudit && (
-              <button
-                type="button"
-                className="cms-nav-item"
-                aria-current={section === 'audit' ? 'page' : undefined}
-                onClick={() => navigate('/audit')}
-              >
-                Audit log
-              </button>
-            )}
-            {canManageKeys && (
-              <button
-                type="button"
-                className="cms-nav-item"
-                aria-current={section === 'api-keys' ? 'page' : undefined}
-                onClick={() => navigate('/api-keys')}
-              >
-                API keys
-              </button>
-            )}
-          </nav>
-          <button
-            type="button"
-            className="cms-nav-item"
-            style={{ marginTop: 'auto' }}
-            onClick={async () => {
-              await auth.logout();
-              navigate('/login');
-            }}
-          >
-            Sign out
-          </button>
+          </div>
         </aside>
 
         <div className="cms-main">
           <header className="cms-topbar">
-            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-              <span className="cms-status-pill">{auth.user?.email}</span>
-              {notice && (
-                <span style={{ fontSize: '0.8125rem', color: 'var(--ink-muted)' }}>{notice}</span>
-              )}
+            <div className="cms-topbar-left">
+              <button
+                type="button"
+                className="cms-btn cms-btn-sm cms-mobile-menu-btn"
+                aria-expanded={mobileNavOpen}
+                aria-controls="cms-sidebar"
+                onClick={() => setMobileNavOpen((open) => !open)}
+              >
+                Menu
+              </button>
+              <button
+                type="button"
+                className="cms-btn cms-btn-sm"
+                aria-pressed={sidebarCollapsed}
+                onClick={() =>
+                  handleUpdatePersonalPrefs({
+                    ...personalPrefs,
+                    sidebarCollapsed: !sidebarCollapsed,
+                  })
+                }
+                title={sidebarCollapsed ? 'Show sidebar' : 'Hide sidebar'}
+              >
+                {sidebarCollapsed ? 'Show sidebar' : 'Focus view'}
+              </button>
+              <p className="cms-page-crumb">
+                {activeOrgName} / {SECTION_LABELS[section]}
+              </p>
+            </div>
+
+            <div className="cms-topbar-right">
+              <button
+                type="button"
+                className="cms-btn cms-btn-sm"
+                aria-label={`Switch to ${resolvedColorMode === 'light' ? 'dark' : 'light'} theme`}
+                onClick={() =>
+                  handleUpdatePersonalPrefs({
+                    ...personalPrefs,
+                    colorMode: resolvedColorMode === 'light' ? 'dark' : 'light',
+                  })
+                }
+              >
+                {resolvedColorMode === 'light' ? 'Dark mode' : 'Light mode'}
+              </button>
+              <span className="cms-user-pill" title={auth.user?.email}>
+                {auth.user?.email}
+              </span>
             </div>
           </header>
 
-          <main className="cms-workspace">
+          <main id="main-workspace" className="cms-workspace" tabIndex={-1}>
+            <AlertBanner notice={notice} onDismiss={() => setNotice(null)} />
+
             {section === 'content' && (
-              <>
-                {canCreateContent && (
-                  <>
-                    {editing && (
-                      <div style={{ marginBottom: 10, display: 'flex', alignItems: 'center', gap: 10 }}>
-                        <span style={{ fontSize: '0.875rem', color: 'var(--ink-muted)' }}>
-                          Editing revision {editing.revisionNumber}
-                        </span>
-                        <button type="button" className="cms-btn" onClick={() => setEditing(null)}>
-                          Cancel edit
-                        </button>
-                      </div>
-                    )}
-                    <BlockEditor
-                      key={editing ? `${editing.id}-${editing.revisionNumber}` : 'new'}
-                      orgId={orgId}
-                      initialDocument={editing?.document}
-                      onSave={async (doc, meta) => {
-                        const res = editing
-                          ? await cmsApi.updateContent(orgId, editing.id, {
-                              slug: meta.slug,
-                              document: doc,
-                              expectedRevisionNumber: editing.revisionNumber,
-                            })
-                          : await cmsApi.createContent(orgId, {
-                              contentTypeId,
-                              slug: meta.slug,
-                              document: doc,
-                            });
-                        setNotice(
-                          res.ok
-                            ? `Saved ${meta.slug} (rev ${res.data.revisionNumber})`
-                            : res.error
-                        );
-                        if (res.ok) {
-                          setEditing(null);
-                          const list = await cmsApi.listContents(orgId);
-                          if (list.ok) setContents(list.data);
-                        }
-                      }}
-                    />
-                  </>
-                )}
-                <div className="cms-block-card" style={{ marginTop: canCreateContent ? 20 : 0 }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-                    <h3 style={{ margin: 0, fontSize: '0.9375rem' }}>Existing contents</h3>
-                    <a
-                      href={`${import.meta.env.VITE_API_URL ?? 'http://localhost:3000'}/api/v1/public/sitemap.xml`}
-                      target="_blank"
-                      rel="noreferrer"
-                      style={{ fontSize: '0.75rem', color: 'var(--accent-primary)' }}
-                    >
-                      View sitemap.xml
-                    </a>
-                  </div>
-                  {contents.length === 0 ? (
-                    <p style={{ color: 'var(--ink-muted)', marginBottom: 0 }}>
-                      No published or draft contents yet.
-                    </p>
-                  ) : (
-                    <ul style={{ margin: 0, paddingLeft: 18 }}>
-                      {contents.map((c) => (
-                        <li
-                          key={c.id}
-                          style={{
-                            fontSize: '0.875rem',
-                            marginBottom: 8,
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: 8,
-                          }}
-                        >
-                          <span>
-                            {c.slug} — <strong>{c.status}</strong>
-                          </span>
-                          {canCreateContent && c.status !== 'in_review' && c.status !== 'approved' && (
-                            <button
-                              type="button"
-                              className="cms-btn"
-                              style={{ padding: '2px 8px', fontSize: '0.75rem' }}
-                              onClick={async () => {
-                                const res = await cmsApi.getContent(orgId, c.id);
-                                if (res.ok && res.data.document && res.data.revisionNumber) {
-                                  setEditing({
-                                    id: c.id,
-                                    document: res.data.document,
-                                    revisionNumber: res.data.revisionNumber,
-                                  });
-                                } else if (!res.ok) {
-                                  setNotice(res.error);
-                                }
-                              }}
-                            >
-                              Edit
-                            </button>
-                          )}
-                          {c.status === 'published' && (
-                            <button
-                              type="button"
-                              className="cms-btn"
-                              style={{ padding: '2px 8px', fontSize: '0.75rem' }}
-                              onClick={async () => {
-                                const res = await cmsApi.getPublicContent(orgId, 'en-US', c.slug);
-                                setPreviewText(
-                                  res.ok
-                                    ? `${res.data.localization.title}: ${JSON.stringify(res.data.document)}`
-                                    : res.error
-                                );
-                              }}
-                            >
-                              Preview
-                            </button>
-                          )}
-                          {perms.has('content:delete') && (
-                            <button
-                              type="button"
-                              className="cms-btn"
-                              style={{ padding: '2px 8px', fontSize: '0.75rem' }}
-                              onClick={async () => {
-                                const res = await cmsApi.deleteContent(orgId, c.id);
-                                setNotice(res.ok ? `Deleted ${c.slug}` : res.error);
-                                if (res.ok) {
-                                  setContents((prev) => prev.filter((item) => item.id !== c.id));
-                                }
-                              }}
-                            >
-                              Delete
-                            </button>
-                          )}
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                  {previewText && (
-                    <pre
-                      style={{
-                        marginTop: 12,
-                        padding: 10,
-                        background: '#f8fafc',
-                        borderRadius: 6,
-                        fontSize: '0.75rem',
-                        overflowX: 'auto',
-                      }}
-                    >
-                      {previewText}
-                    </pre>
-                  )}
-                </div>
-              </>
+              <ContentPage
+                key={orgId}
+                orgId={orgId}
+                currentUserId={auth.user?.userId}
+                contentTypeId={contentTypeId}
+                contents={contents}
+                page={contentPage}
+                pageSize={CONTENT_PAGE_SIZE}
+                loading={loadingData}
+                canCreateContent={canCreateContent}
+                canUpdateAny={canUpdateAny}
+                canUpdateOwn={canUpdateOwn}
+                canDeleteAny={canDeleteAny}
+                canDeleteOwn={canDeleteOwn}
+                showStats={effectiveTheme.showContentStats}
+                onPageChange={setContentPage}
+                onRefresh={loadContents}
+                onNotify={setNotice}
+              />
             )}
 
             {section === 'workflow' && (
-              <div className="cms-block-card">
-                <h2 style={{ marginTop: 0, fontSize: '1.125rem' }}>Approval queue</h2>
-                {contents.length === 0 && (
-                  <p style={{ color: 'var(--ink-muted)', marginBottom: 0 }}>No content items yet.</p>
-                )}
-                <div style={{ display: 'grid', gap: 12 }}>
-                  {contents.map((c) => (
-                    <div
-                      key={c.id}
-                      style={{
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                        alignItems: 'center',
-                        borderBottom: '1px solid var(--border-subtle)',
-                        paddingBottom: 10,
-                        gap: 8,
-                        flexWrap: 'wrap',
-                      }}
-                    >
-                      <span>
-                        {c.slug} (<strong>{c.status}</strong>)
-                      </span>
-                      <div style={{ display: 'flex', gap: 6 }}>
-                        {(
-                          [
-                            { action: 'submit-review', allowed: canCreateContent },
-                            { action: 'approve', allowed: canReview },
-                            { action: 'request-changes', allowed: canReview },
-                            { action: 'publish', allowed: canPublish },
-                          ] as const
-                        )
-                          .filter((item) => item.allowed)
-                          .map(({ action }) => (
-                            <button
-                              key={action}
-                              type="button"
-                              className="cms-btn"
-                              onClick={async () => {
-                                const res = await cmsApi.transitionWorkflow(orgId, c.id, action);
-                                setNotice(res.ok ? `${c.slug} → ${res.data.status}` : res.error);
-                                if (res.ok) {
-                                  const list = await cmsApi.listContents(orgId);
-                                  if (list.ok) setContents(list.data);
-                                }
-                              }}
-                            >
-                              {action}
-                            </button>
-                          ))}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-                {apiKeysList.length > 0 && (
-                  <ul style={{ margin: 0, paddingLeft: 18 }}>
-                    {apiKeysList.map((k) => (
-                      <li key={k.id} style={{ fontSize: '0.875rem', marginBottom: 6 }}>
-                        <strong>{k.name}</strong> ({k.keyPrefix}...) —{' '}
-                        {k.revokedAt ? 'Revoked' : 'Active'}{' '}
-                        {!k.revokedAt && (
-                          <button
-                            type="button"
-                            className="cms-btn"
-                            style={{ padding: '2px 8px', fontSize: '0.75rem', marginLeft: 8 }}
-                            onClick={async () => {
-                              const res = await cmsApi.revokeApiKey(orgId, k.id);
-                              setNotice(res.ok ? `Revoked ${k.name}` : res.error);
-                              if (res.ok) {
-                                const list = await cmsApi.listApiKeys(orgId);
-                                if (list.ok) setApiKeysList(list.data);
-                              }
-                            }}
-                          >
-                            Revoke
-                          </button>
-                        )}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
+              <WorkflowPage
+                key={orgId}
+                orgId={orgId}
+                currentUserId={auth.user?.userId}
+                contents={contents}
+                loading={loadingData}
+                canSubmitAny={canSubmitAny}
+                canSubmitOwn={canSubmitOwn}
+                canReview={canReview}
+                canPublish={canPublish}
+                onRefresh={loadContents}
+                onNotify={setNotice}
+              />
             )}
 
-            {section === 'audit' && (
-              <div className="cms-block-card">
-                <h2 style={{ marginTop: 0, fontSize: '1.125rem' }}>Audit log</h2>
-                {logs.length === 0 ? (
-                  <p style={{ color: 'var(--ink-muted)', marginBottom: 0 }}>No audit events.</p>
-                ) : (
-                  <ul style={{ margin: 0, paddingLeft: 18 }}>
-                    {logs.map((l) => (
-                      <li key={l.id} style={{ fontSize: '0.875rem', marginBottom: 6 }}>
-                        <strong>{l.action}</strong> — {l.resourceType}:{l.resourceId}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-                {apiKeysList.length > 0 && (
-                  <ul style={{ margin: 0, paddingLeft: 18 }}>
-                    {apiKeysList.map((k) => (
-                      <li key={k.id} style={{ fontSize: '0.875rem', marginBottom: 6 }}>
-                        <strong>{k.name}</strong> ({k.keyPrefix}...) —{' '}
-                        {k.revokedAt ? 'Revoked' : 'Active'}{' '}
-                        {!k.revokedAt && (
-                          <button
-                            type="button"
-                            className="cms-btn"
-                            style={{ padding: '2px 8px', fontSize: '0.75rem', marginLeft: 8 }}
-                            onClick={async () => {
-                              const res = await cmsApi.revokeApiKey(orgId, k.id);
-                              setNotice(res.ok ? `Revoked ${k.name}` : res.error);
-                              if (res.ok) {
-                                const list = await cmsApi.listApiKeys(orgId);
-                                if (list.ok) setApiKeysList(list.data);
-                              }
-                            }}
-                          >
-                            Revoke
-                          </button>
-                        )}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
+            {section === 'appearance' && (
+              <AppearancePage
+                key={orgId}
+                orgId={orgId}
+                orgTheme={orgTheme}
+                personalPrefs={personalPrefs}
+                canManageOrgTheme={canManageOrg}
+                savingOrgTheme={savingOrgTheme}
+                onUpdatePersonalPrefs={handleUpdatePersonalPrefs}
+                onResetPersonalPrefs={handleResetPersonalPrefs}
+                onChangeOrgDraft={setOrgTheme}
+                onSaveOrgTheme={handleSaveOrgTheme}
+                onNotify={setNotice}
+              />
             )}
 
-            {section === 'api-keys' && (
-              <div className="cms-block-card" style={{ display: 'grid', gap: 14 }}>
-                <h2 style={{ margin: 0, fontSize: '1.125rem' }}>API keys</h2>
-                <div style={{ display: 'flex', gap: 8 }}>
-                  <input
-                    type="text"
-                    value={keyName}
-                    onChange={(e) => setKeyName(e.target.value)}
-                    placeholder="Key name (e.g. Marketing Site)"
-                    style={{
-                      flex: 1,
-                      padding: '8px 10px',
-                      border: '1px solid var(--border-subtle)',
-                      borderRadius: 6,
-                    }}
-                  />
-                  <button
-                    type="button"
-                    className="cms-btn cms-btn-primary"
-                    onClick={async () => {
-                      const res = await cmsApi.createApiKey(orgId, keyName, ['content:read']);
-                      if (res.ok) {
-                        setCreatedSecret(res.data.secret);
-                        setNotice(`Created ${res.data.name}`);
-                      } else {
-                        setNotice(res.error);
-                      }
-                    }}
-                  >
-                    Create key
-                  </button>
+            {section === 'audit' &&
+              (canReadAudit ? (
+                <AuditPage
+                  key={orgId}
+                  logs={logs}
+                  page={auditPage}
+                  pageSize={AUDIT_PAGE_SIZE}
+                  loading={loadingData}
+                  onPageChange={setAuditPage}
+                  onRefresh={loadAuditLogs}
+                />
+              ) : (
+                <div className="cms-panel cms-empty-state">
+                  <p className="cms-empty-title">Access restricted</p>
+                  <p className="cms-empty-desc">
+                    Your role does not include permission to read organization audit logs.
+                  </p>
                 </div>
-                {createdSecret && (
-                  <div style={{ background: '#f1f5f9', padding: 10, borderRadius: 6, fontSize: '0.8125rem' }}>
-                    Copy secret now (shown once): <code>{createdSecret}</code>
-                  </div>
-                )}
-                <div style={{ display: 'flex', gap: 8 }}>
-                  <input
-                    type="text"
-                    value={revokeId}
-                    onChange={(e) => setRevokeId(e.target.value)}
-                    placeholder="API Key UUID to revoke"
-                    style={{
-                      flex: 1,
-                      padding: '8px 10px',
-                      border: '1px solid var(--border-subtle)',
-                      borderRadius: 6,
-                    }}
-                  />
-                  <button
-                    type="button"
-                    className="cms-btn"
-                    onClick={async () => {
-                      const res = await cmsApi.revokeApiKey(orgId, revokeId);
-                      setNotice(res.ok ? `Revoked ${res.data.id}` : res.error);
-                    }}
-                  >
-                    Revoke key
-                  </button>
+              ))}
+
+            {section === 'api-keys' &&
+              (canManageKeys ? (
+                <ApiKeysPage
+                  key={orgId}
+                  orgId={orgId}
+                  apiKeys={apiKeysList}
+                  loading={loadingData}
+                  onRefresh={loadApiKeys}
+                  onNotify={setNotice}
+                />
+              ) : (
+                <div className="cms-panel cms-empty-state">
+                  <p className="cms-empty-title">Access restricted</p>
+                  <p className="cms-empty-desc">
+                    Your role does not include permission to manage API keys.
+                  </p>
                 </div>
-                {apiKeysList.length > 0 && (
-                  <ul style={{ margin: 0, paddingLeft: 18 }}>
-                    {apiKeysList.map((k) => (
-                      <li key={k.id} style={{ fontSize: '0.875rem', marginBottom: 6 }}>
-                        <strong>{k.name}</strong> ({k.keyPrefix}...) —{' '}
-                        {k.revokedAt ? 'Revoked' : 'Active'}{' '}
-                        {!k.revokedAt && (
-                          <button
-                            type="button"
-                            className="cms-btn"
-                            style={{ padding: '2px 8px', fontSize: '0.75rem', marginLeft: 8 }}
-                            onClick={async () => {
-                              const res = await cmsApi.revokeApiKey(orgId, k.id);
-                              setNotice(res.ok ? `Revoked ${k.name}` : res.error);
-                              if (res.ok) {
-                                const list = await cmsApi.listApiKeys(orgId);
-                                if (list.ok) setApiKeysList(list.data);
-                              }
-                            }}
-                          >
-                            Revoke
-                          </button>
-                        )}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            )}
+              ))}
           </main>
         </div>
       </div>

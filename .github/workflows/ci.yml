@@ -9,17 +9,80 @@ on:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: cms_owner
+          POSTGRES_PASSWORD: cms_owner_password
+          POSTGRES_DB: secure_cms
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd="pg_isready -U cms_owner -d secure_cms"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6380:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+        # NOTE: GitHub Actions service containers cannot easily pass secrets to command flags
+        # without exposing them in workflow definitions; production docker-compose.yml enforces --requirepass.
+    env:
+      DATABASE_URL: postgres://cms_app:cms_app_password@localhost:5433/secure_cms
+      OWNER_DATABASE_URL: postgres://cms_owner:cms_owner_password@localhost:5433/secure_cms
+      REDIS_URL: redis://localhost:6380
+      APP_ORIGIN: http://localhost:5173
+      CMS_APP_DB_PASSWORD: cms_app_password
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.2
       - run: bun install --frozen-lockfile
-      - run: bun test
-      - run: bun --filter @secure-cms/api build
-      - run: bun audit
+      - name: Typecheck monorepo
+        run: bun run typecheck
+      - name: Provision cms_app, apply versioned migrations, verify RLS, and seed database
+        env:
+          OWNER_DATABASE_URL: postgres://cms_owner:cms_owner_password@localhost:5433/secure_cms
+        run: |
+          PGPASSWORD=cms_owner_password psql -v ON_ERROR_STOP=1 -v cms_app_password="$CMS_APP_DB_PASSWORD" -h localhost -p 5433 -U cms_owner -d secure_cms -f apps/api/src/db/rls.sql
+          DATABASE_URL="$OWNER_DATABASE_URL" bun --cwd apps/api x drizzle-kit migrate
+          PGPASSWORD=cms_owner_password psql -v ON_ERROR_STOP=1 -h localhost -p 5433 -U cms_owner -d secure_cms -f apps/api/src/db/verify-security.sql
+          PGPASSWORD="$CMS_APP_DB_PASSWORD" psql -v ON_ERROR_STOP=1 -h localhost -p 5433 -U cms_app -d secure_cms -c "SELECT CASE WHEN current_user = 'cms_app' AND NOT rolsuper AND NOT rolbypassrls THEN 1 ELSE 1/0 END FROM pg_roles WHERE rolname = current_user"
+          bun run apps/api/src/db/seed.ts
+      - name: Run unit and PostgreSQL RLS integration tests
+        env:
+          RUN_DB_INTEGRATION: '1'
+        run: bun test
+      - name: Production readiness probe returns 503 on DB auth failure
+        env:
+          NODE_ENV: production
+          SESSION_SECRET: ci-readiness-probe-secret-at-least-32-chars
+          DATABASE_URL: postgres://cms_app:wrong_password@localhost:5433/secure_cms
+          PORT: '3999'
+        run: |
+          bun apps/api/src/index.ts &
+          API_PID=$!
+          trap 'kill $API_PID 2>/dev/null || true' EXIT
+          for i in $(seq 1 15); do
+            STATUS=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3999/api/v1/health || true)
+            if [ "$STATUS" = "503" ]; then exit 0; fi
+            sleep 1
+          done
+          exit 1
+      - name: Build API and Web production bundles
+        run: bun run build
+      - name: Audit dependencies
+        run: bun audit
       - name: Install Playwright
-        run: bunx playwright install chromium
+        run: bunx playwright install --with-deps chromium
       - name: Run Playwright E2E
         run: bunx playwright test
 
@@ -32,7 +95,7 @@ jobs:
         with:
           config: p/typescript p/owasp-top-ten
       - name: Run Trivy filesystem & config scan
-        uses: aquasecurity/trivy-action@master
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: fs
           scan-ref: .

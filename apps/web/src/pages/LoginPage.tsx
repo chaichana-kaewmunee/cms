@@ -13,6 +13,7 @@ export function LoginPage({ onLogin, onSuccess }: LoginPageProps) {
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
     setError(null);
     setSubmitting(true);
     const err = await onLogin(email, password);
@@ -30,75 +31,72 @@ export function LoginPage({ onLogin, onSuccess }: LoginPageProps) {
         minHeight: '100vh',
         display: 'grid',
         placeItems: 'center',
-        padding: 24,
+        padding: '24px 16px',
       }}
     >
       <form
         onSubmit={handleSubmit}
-        className="cms-block-card"
-        style={{ width: '100%', maxWidth: 380, padding: 28 }}
+        className="cms-panel"
+        style={{ width: '100%', maxWidth: 400, padding: 28, display: 'grid', gap: 16 }}
+        noValidate={false}
       >
-        <h1 style={{ marginTop: 0, fontSize: '1.25rem' }}>Sign in to Secure CMS</h1>
-        <p style={{ color: 'var(--ink-muted)', fontSize: '0.875rem', marginBottom: 20 }}>
-          Enter your organization credentials to continue.
-        </p>
+        <div>
+          <h1 style={{ margin: 0, fontSize: '1.25rem', fontWeight: 700 }}>
+            Sign in to Secure CMS
+          </h1>
+          <p style={{ color: 'var(--ink-muted)', fontSize: '0.875rem', margin: '6px 0 0' }}>
+            Enter your organization account details to manage content.
+          </p>
+        </div>
 
         {error && (
-          <div
-            role="alert"
-            style={{
-              background: '#fef2f2',
-              color: '#b91c1c',
-              padding: '8px 12px',
-              borderRadius: 6,
-              fontSize: '0.875rem',
-              marginBottom: 14,
-            }}
-          >
-            {error}
+          <div role="alert" className="cms-alert cms-alert-error">
+            <span>{error}</span>
           </div>
         )}
 
-        <label style={{ display: 'block', fontSize: '0.875rem', marginBottom: 12 }}>
-          Email
+        <div className="cms-field">
+          <label htmlFor="login-email" className="cms-label">
+            Email address
+          </label>
           <input
+            id="login-email"
             type="email"
+            className="cms-input"
+            autoComplete="email"
             required
+            aria-invalid={error ? 'true' : undefined}
             value={email}
             onChange={(e) => setEmail(e.target.value)}
-            style={{
-              width: '100%',
-              marginTop: 4,
-              padding: '8px 10px',
-              border: '1px solid var(--border-subtle)',
-              borderRadius: 6,
-            }}
+            placeholder="name@organization.com"
           />
-        </label>
+        </div>
 
-        <label style={{ display: 'block', fontSize: '0.875rem', marginBottom: 18 }}>
-          Password
+        <div className="cms-field">
+          <div className="cms-field-row">
+            <label htmlFor="login-password" className="cms-label">
+              Password
+            </label>
+            <span className="cms-hint">Minimum 8 characters</span>
+          </div>
           <input
+            id="login-password"
             type="password"
+            className="cms-input"
+            autoComplete="current-password"
             required
             minLength={8}
+            aria-invalid={error ? 'true' : undefined}
             value={password}
             onChange={(e) => setPassword(e.target.value)}
-            style={{
-              width: '100%',
-              marginTop: 4,
-              padding: '8px 10px',
-              border: '1px solid var(--border-subtle)',
-              borderRadius: 6,
-            }}
           />
-        </label>
+        </div>
 
         <button
           type="submit"
           className="cms-btn cms-btn-primary"
           disabled={submitting}
-          style={{ width: '100%' }}
+          style={{ width: '100%', marginTop: 4 }}
         >
           {submitting ? 'Signing in...' : 'Sign in'}
         </button>

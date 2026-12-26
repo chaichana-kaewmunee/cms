@@ -1,6 +1,6 @@
-import type { BlockDocument } from '@secure-cms/shared';
+import type { BlockDocument, UiThemeSettings } from '@secure-cms/shared';
 
-const API_BASE = import.meta.env.VITE_API_URL ?? 'http://localhost:3000';
+export const API_BASE = import.meta.env.VITE_API_URL ?? 'http://localhost:3000';
 export const DEFAULT_ORG_ID = '5e1154b7-f78b-48b6-b5ff-f8b1387eddc2';
 
 async function apiFetch<T>(
@@ -17,11 +17,13 @@ async function apiFetch<T>(
       ...init?.headers,
     },
   });
-  const json = (await res.json()) as {
-    success: boolean;
-    data?: T;
-    error?: { message: string };
-  };
+  const rawText = await res.text();
+  let json: { success: boolean; data?: T; error?: { message: string } } = { success: false };
+  try {
+    json = JSON.parse(rawText) as typeof json;
+  } catch {
+    return { ok: false, error: rawText || `Request failed (${res.status})` };
+  }
   if (!res.ok || !json.success || json.data === undefined) {
     return { ok: false, error: json.error?.message ?? `Request failed (${res.status})` };
   }
@@ -32,14 +34,27 @@ export interface ContentSummary {
   id: string;
   slug: string;
   status: string;
+  createdBy: string;
+  publishedRevisionId?: string | null;
   updatedAt: string;
+}
+
+export interface ContentSeoPayload {
+  locale?: string;
+  title?: string;
+  metaTitle?: string;
+  metaDescription?: string;
+  canonicalUrl?: string | null;
 }
 
 export interface AuditLogRow {
   id: string;
+  actorId?: string | null;
+  actorEmail?: string | null;
   action: string;
   resourceType: string;
   resourceId: string;
+  metadataJson?: Record<string, unknown>;
   createdAt: string;
 }
 
@@ -57,27 +72,42 @@ export const cmsApi = {
     apiFetch<Array<{ id: string; name: string; slug: string }>>('/api/v1/organizations', DEFAULT_ORG_ID),
   listContentTypes: (orgId: string) =>
     apiFetch<Array<{ id: string; name: string }>>('/api/v1/contents/types', orgId),
-  listContents: (orgId: string) => apiFetch<ContentSummary[]>('/api/v1/contents', orgId),
-  getContent: (orgId: string, id: string) =>
-    apiFetch<{
+  listContents: (orgId: string, params?: { limit?: number; offset?: number }) => {
+    const qs = new URLSearchParams();
+    if (params?.limit !== undefined) qs.set('limit', String(params.limit));
+    if (params?.offset !== undefined) qs.set('offset', String(params.offset));
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return apiFetch<ContentSummary[]>(`/api/v1/contents${suffix}`, orgId);
+  },
+  getContent: (orgId: string, id: string, locale?: string) => {
+    const suffix = locale ? `?locale=${encodeURIComponent(locale)}` : '';
+    return apiFetch<{
       content: ContentSummary;
       document: BlockDocument | null;
       revisionNumber: number | null;
-    }>(`/api/v1/contents/${id}`, orgId),
+      localization: { locale: string; title: string; slug: string } | null;
+      seo: { metaTitle: string; metaDescription: string; canonicalUrl: string | null } | null;
+    }>(`/api/v1/contents/${id}${suffix}`, orgId);
+  },
   updateContent: (
     orgId: string,
     id: string,
-    payload: { slug?: string; document: BlockDocument; expectedRevisionNumber?: number }
+    payload: {
+      slug?: string;
+      document: BlockDocument;
+      expectedRevisionNumber?: number;
+    } & ContentSeoPayload
   ) =>
     apiFetch<{ id: string; revisionNumber: number }>(`/api/v1/contents/${id}`, orgId, {
       method: 'PATCH',
       body: JSON.stringify(payload),
     }),
   getPublicContent: (orgId: string, locale: string, slug: string) =>
-    apiFetch<{ localization: { title: string; slug: string }; document: BlockDocument | null }>(
-      `/api/v1/public/${locale}/contents/${slug}`,
-      orgId
-    ),
+    apiFetch<{
+      localization: { title: string; slug: string; locale?: string };
+      seo: { metaTitle: string; metaDescription: string; canonicalUrl: string | null } | null;
+      document: BlockDocument | null;
+    }>(`/api/v1/public/${locale}/contents/${slug}`, orgId),
   listApiKeys: (orgId: string) => apiFetch<ApiKeySummary[]>('/api/v1/api-keys', orgId),
   deleteContent: (orgId: string, id: string) =>
     apiFetch<{ id: string; deleted: boolean }>(`/api/v1/contents/${id}`, orgId, {
@@ -85,7 +115,7 @@ export const cmsApi = {
     }),
   createContent: (
     orgId: string,
-    payload: { contentTypeId: string; slug: string; document: BlockDocument }
+    payload: { contentTypeId: string; slug: string; document: BlockDocument } & ContentSeoPayload
   ) =>
     apiFetch<{ id: string; status: string; revisionNumber: number }>('/api/v1/contents', orgId, {
       method: 'POST',
@@ -94,14 +124,26 @@ export const cmsApi = {
   transitionWorkflow: (
     orgId: string,
     contentId: string,
-    action: 'submit-review' | 'approve' | 'request-changes' | 'publish'
+    action:
+      | 'submit-review'
+      | 'withdraw-review'
+      | 'approve'
+      | 'request-changes'
+      | 'publish'
+      | 'unpublish'
   ) =>
     apiFetch<{ id: string; status: string }>(
       `/api/v1/contents/${contentId}/${action}`,
       orgId,
       { method: 'POST' }
     ),
-  listAuditLogs: (orgId: string) => apiFetch<AuditLogRow[]>('/api/v1/audit-logs', orgId),
+  listAuditLogs: (orgId: string, params?: { limit?: number; offset?: number }) => {
+    const qs = new URLSearchParams();
+    if (params?.limit !== undefined) qs.set('limit', String(params.limit));
+    if (params?.offset !== undefined) qs.set('offset', String(params.offset));
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return apiFetch<AuditLogRow[]>(`/api/v1/audit-logs${suffix}`, orgId);
+  },
   createApiKey: (orgId: string, name: string, scopes: ('content:read' | 'content:write')[]) =>
     apiFetch<{ id: string; name: string; keyPrefix: string; secret: string }>(
       '/api/v1/api-keys',
@@ -115,10 +157,16 @@ export const cmsApi = {
   uploadMedia: (orgId: string, file: File) => {
     const form = new FormData();
     form.append('file', file);
-    return apiFetch<{ storageKey: string; mime: string; sizeBytes: number }>(
+    return apiFetch<{ id: string; storageKey: string; mime: string; sizeBytes: number }>(
       '/api/v1/media/upload',
       orgId,
       { method: 'POST', body: form }
     );
   },
+  getUiSettings: (orgId: string) => apiFetch<UiThemeSettings>('/api/v1/ui-settings', orgId),
+  updateUiSettings: (orgId: string, settings: UiThemeSettings) =>
+    apiFetch<UiThemeSettings>('/api/v1/ui-settings', orgId, {
+      method: 'PUT',
+      body: JSON.stringify(settings),
+    }),
 };

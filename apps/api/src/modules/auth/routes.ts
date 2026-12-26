@@ -1,14 +1,22 @@
 import { Elysia, t } from 'elysia';
-import { eq, and, isNull, gt } from 'drizzle-orm';
+import { eq, and, isNull } from 'drizzle-orm';
 import { db } from '../../db';
 import { users, sessions } from '../../db/schema';
-import { generateSessionToken, hashToken, verifyPassword } from '../../security/crypto';
+import { generateSessionToken, hashSessionToken, verifyPassword } from '../../security/crypto';
+import { isSecureTransportMode } from '../../security/config';
 import {
   InMemoryRateLimiter,
   RATE_LIMIT_RULES,
   RedisRateLimiter,
+  consumeRateLimit,
+  resolveClientIp,
 } from '../../middleware/rate-limit';
-import { resolveAuthContext } from '../../middleware/auth';
+import {
+  SESSION_COOKIE_NAME,
+  resolveAuthContext,
+  resolveAuthenticatedUser,
+  revokeAllUserSessions,
+} from '../../middleware/auth';
 
 const inMemoryLimiter = new InMemoryRateLimiter();
 const redisClient = process.env.REDIS_URL ? new Bun.RedisClient(process.env.REDIS_URL) : null;
@@ -19,25 +27,22 @@ const redisLimiter = redisClient
     })
   : null;
 
-const SESSION_COOKIE_NAME = 'cms_session';
 const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 7; // 7 days
 
 export const authRoutes = new Elysia({ prefix: '/api/v1/auth' })
   .post(
     '/login',
-    async ({ body, cookie, headers, set }) => {
+    async ({ request, body, cookie, headers, set, server }) => {
       const requestId = crypto.randomUUID();
       const normalizedEmail = body.email.trim().toLowerCase();
-      const clientIp =
-        process.env.TRUSTED_PROXY === 'true'
-          ? (headers['x-forwarded-for']?.split(',')[0]?.trim() ?? 'local')
-          : 'local';
-      const rateKey = `login:${clientIp}:${normalizedEmail}`;
-      const limitResult = redisLimiter
-        ? await redisLimiter.consume(rateKey, RATE_LIMIT_RULES.login)
-        : inMemoryLimiter.consume(rateKey, RATE_LIMIT_RULES.login);
+      const clientIp = resolveClientIp(request, headers, server);
+      const rateChecks = await Promise.all([
+        consumeRateLimit(`logini:${clientIp}`, RATE_LIMIT_RULES.loginIp, redisLimiter, inMemoryLimiter),
+        consumeRateLimit(`loginacct:${normalizedEmail}`, RATE_LIMIT_RULES.loginAccount, redisLimiter, inMemoryLimiter),
+        consumeRateLimit(`login:${clientIp}:${normalizedEmail}`, RATE_LIMIT_RULES.login, redisLimiter, inMemoryLimiter),
+      ]);
 
-      if (!limitResult.allowed) {
+      if (rateChecks.some((result) => !result.allowed)) {
         set.status = 429;
         return {
           success: false as const,
@@ -71,8 +76,18 @@ export const authRoutes = new Elysia({ prefix: '/api/v1/auth' })
         };
       }
 
+      // Session rotation: revoke any pre-existing session cookie before issuing a new token
+      const previousRawToken = cookie[SESSION_COOKIE_NAME]?.value;
+      if (typeof previousRawToken === 'string' && previousRawToken.length > 0) {
+        const previousHash = hashSessionToken(previousRawToken);
+        await db
+          .update(sessions)
+          .set({ revokedAt: new Date() })
+          .where(and(eq(sessions.tokenHash, previousHash), isNull(sessions.revokedAt)));
+      }
+
       const rawToken = generateSessionToken();
-      const tokenHash = hashToken(rawToken);
+      const tokenHash = hashSessionToken(rawToken);
       const expiresAt = new Date(Date.now() + SESSION_TTL_MS);
 
       await db.insert(sessions).values({
@@ -85,7 +100,7 @@ export const authRoutes = new Elysia({ prefix: '/api/v1/auth' })
         value: rawToken,
         httpOnly: true,
         sameSite: 'lax',
-        secure: process.env.NODE_ENV === 'production',
+        secure: isSecureTransportMode(),
         path: '/',
         expires: expiresAt,
       });
@@ -99,8 +114,8 @@ export const authRoutes = new Elysia({ prefix: '/api/v1/auth' })
     {
       detail: { tags: ['Authentication'], summary: 'Login with email and password' },
       body: t.Object({
-        email: t.String({ format: 'email' }),
-        password: t.String({ minLength: 8 }),
+        email: t.String({ format: 'email', maxLength: 254 }),
+        password: t.String({ minLength: 8, maxLength: 128 }),
       }),
     }
   )
@@ -111,7 +126,7 @@ export const authRoutes = new Elysia({ prefix: '/api/v1/auth' })
       const rawToken = cookie[SESSION_COOKIE_NAME]?.value;
 
       if (typeof rawToken === 'string' && rawToken.length > 0) {
-        const tokenHash = hashToken(rawToken);
+        const tokenHash = hashSessionToken(rawToken);
         await db
           .update(sessions)
           .set({ revokedAt: new Date() })
@@ -130,13 +145,12 @@ export const authRoutes = new Elysia({ prefix: '/api/v1/auth' })
       detail: { tags: ['Authentication'], summary: 'Logout and revoke session' },
     }
   )
-  .get(
-    '/me',
-    async ({ cookie, headers, set }) => {
+  .post(
+    '/logout-all',
+    async ({ cookie, set }) => {
       const requestId = crypto.randomUUID();
-      const rawToken = cookie[SESSION_COOKIE_NAME]?.value;
-
-      if (typeof rawToken !== 'string' || rawToken.length === 0) {
+      const user = await resolveAuthenticatedUser(cookie);
+      if (!user) {
         set.status = 401;
         return {
           success: false as const,
@@ -145,25 +159,26 @@ export const authRoutes = new Elysia({ prefix: '/api/v1/auth' })
         };
       }
 
-      const tokenHash = hashToken(rawToken);
-      const [session] = await db
-        .select({
-          userId: users.id,
-          email: users.email,
-          status: users.status,
-        })
-        .from(sessions)
-        .innerJoin(users, eq(sessions.userId, users.id))
-        .where(
-          and(
-            eq(sessions.tokenHash, tokenHash),
-            isNull(sessions.revokedAt),
-            gt(sessions.expiresAt, new Date())
-          )
-        )
-        .limit(1);
+      await revokeAllUserSessions(user.userId);
+      cookie[SESSION_COOKIE_NAME]?.remove();
 
-      if (!session || session.status !== 'active') {
+      return {
+        success: true as const,
+        data: { loggedOutAll: true },
+        meta: { requestId },
+      };
+    },
+    {
+      detail: { tags: ['Authentication'], summary: 'Revoke all active sessions for current user' },
+    }
+  )
+  .get(
+    '/me',
+    async ({ cookie, headers, set }) => {
+      const requestId = crypto.randomUUID();
+      const sessionUser = await resolveAuthenticatedUser(cookie);
+
+      if (!sessionUser) {
         set.status = 401;
         return {
           success: false as const,
@@ -172,13 +187,13 @@ export const authRoutes = new Elysia({ prefix: '/api/v1/auth' })
         };
       }
 
-      const ctx = await resolveAuthContext(cookie, headers);
+      const ctx = headers['x-organization-id'] ? await resolveAuthContext(cookie, headers) : null;
 
       return {
         success: true as const,
         data: {
-          userId: session.userId,
-          email: session.email,
+          userId: sessionUser.userId,
+          email: sessionUser.email,
           permissions: ctx ? [...ctx.permissions] : [],
         },
         meta: { requestId },

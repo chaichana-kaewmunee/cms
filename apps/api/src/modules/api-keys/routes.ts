@@ -118,5 +118,8 @@ export const apiKeyRoutes = new Elysia({ prefix: '/api/v1/api-keys' })
 
     return { success: true as const, data: res.data, meta: { requestId } };
   },
-  { detail: { tags: ['Security'], summary: 'Revoke API key' } }
+  {
+    detail: { tags: ['Security'], summary: 'Revoke API key' },
+    params: t.Object({ id: t.String({ format: 'uuid' }) }),
+  }
 );

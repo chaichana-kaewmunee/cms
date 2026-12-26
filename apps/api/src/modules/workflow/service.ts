@@ -1,7 +1,14 @@
 import { and, eq } from 'drizzle-orm';
 import type { Database } from '../../db';
 import { withTenantContext } from '../../db/tenant-context';
-import { auditLogs, contents } from '../../db/schema';
+import {
+  auditLogs,
+  contentLocalizations,
+  contentRevisions,
+  contents,
+  locales,
+  seoMetadata,
+} from '../../db/schema';
 import type { AuthContext } from '../rbac/policy';
 import {
   evaluateWorkflowTransition,
@@ -21,66 +28,221 @@ export class WorkflowService {
     contentId: string,
     action: WorkflowAction
   ): Promise<WorkflowServiceResult> {
-    return withTenantContext(this.db, ctx.organizationId, async (tx) => {
-      const [content] = await tx
-        .select()
-        .from(contents)
-        .where(and(eq(contents.id, contentId), eq(contents.organizationId, ctx.organizationId)))
-        .limit(1);
+    try {
+      return await withTenantContext(this.db, ctx.organizationId, async (tx) => {
+        const [content] = await tx
+          .select()
+          .from(contents)
+          .where(and(eq(contents.id, contentId), eq(contents.organizationId, ctx.organizationId)))
+          .for('update')
+          .limit(1);
 
-      if (!content) {
-        return { ok: false as const, code: 'NOT_FOUND' as const, message: 'Content not found' };
-      }
+        if (!content) {
+          return { ok: false as const, code: 'NOT_FOUND' as const, message: 'Content not found' };
+        }
 
-      const evaluation = evaluateWorkflowTransition({
-        ctx,
-        action,
-        currentStatus: content.status as WorkflowStatus,
-        contentAuthorId: content.createdBy,
-      });
+        const evaluation = evaluateWorkflowTransition({
+          ctx,
+          action,
+          currentStatus: content.status as WorkflowStatus,
+          contentAuthorId: content.createdBy,
+          hasPublishedRevision: content.publishedRevisionId !== null,
+        });
 
-      if (!evaluation.ok) {
-        return evaluation;
-      }
+        if (!evaluation.ok) {
+          return evaluation;
+        }
 
-      // Optimistic locking: ensure status has not changed concurrently
-      const updated = await tx
-        .update(contents)
-        .set({ status: evaluation.nextStatus, updatedAt: new Date() })
-        .where(
-          and(
-            eq(contents.id, content.id),
-            eq(contents.organizationId, ctx.organizationId),
-            eq(contents.status, content.status)
+        const isPublishing = action === 'publish';
+        const isUnpublishing = action === 'unpublish';
+
+        let currentRev: typeof contentRevisions.$inferSelect | undefined;
+        if (isPublishing && content.currentRevisionId) {
+          const [rev] = await tx
+            .select()
+            .from(contentRevisions)
+            .where(eq(contentRevisions.id, content.currentRevisionId))
+            .limit(1);
+          currentRev = rev;
+        }
+
+        const revMeta = currentRev?.metadataJson ?? {};
+        const primaryLocale = revMeta.primaryLocale ?? 'en-US';
+        const localeSnapshots = revMeta.localizations ?? {};
+        const promotedPrimarySlug =
+          isPublishing && localeSnapshots[primaryLocale]?.slug
+            ? localeSnapshots[primaryLocale]!.slug
+            : content.slug;
+
+        const updated = await tx
+          .update(contents)
+          .set({
+            status: evaluation.nextStatus,
+            slug: promotedPrimarySlug,
+            ...(isPublishing && content.currentRevisionId
+              ? { publishedRevisionId: content.currentRevisionId }
+              : {}),
+            ...(isUnpublishing ? { publishedRevisionId: null } : {}),
+            updatedAt: new Date(),
+          })
+          .where(
+            and(
+              eq(contents.id, content.id),
+              eq(contents.organizationId, ctx.organizationId),
+              eq(contents.status, content.status)
+            )
           )
-        )
-        .returning({ id: contents.id, status: contents.status });
+          .returning({ id: contents.id, status: contents.status });
 
-      if (updated.length === 0) {
+        if (updated.length === 0) {
+          return {
+            ok: false as const,
+            code: 'CONFLICT' as const,
+            message: 'Concurrent workflow state change detected',
+          };
+        }
+
+        if (isPublishing) {
+          const snapshotEntries = Object.entries(localeSnapshots);
+          for (const [locCode, snap] of snapshotEntries) {
+            await tx
+              .insert(locales)
+              .values({
+                organizationId: ctx.organizationId,
+                localeCode: locCode,
+                isDefault: locCode === 'en-US',
+              })
+              .onConflictDoNothing();
+
+            await tx
+              .insert(contentLocalizations)
+              .values({
+                organizationId: ctx.organizationId,
+                contentId: content.id,
+                locale: locCode,
+                title: snap.title,
+                slug: snap.slug,
+                status: 'published',
+              })
+              .onConflictDoUpdate({
+                target: [
+                  contentLocalizations.organizationId,
+                  contentLocalizations.contentId,
+                  contentLocalizations.locale,
+                ],
+                set: {
+                  title: snap.title,
+                  slug: snap.slug,
+                  status: 'published',
+                },
+              });
+
+            if (snap.seo) {
+              await tx
+                .insert(seoMetadata)
+                .values({
+                  organizationId: ctx.organizationId,
+                  contentId: content.id,
+                  locale: locCode,
+                  metaTitle: snap.seo.metaTitle,
+                  metaDescription: snap.seo.metaDescription,
+                  canonicalUrl: snap.seo.canonicalUrl,
+                })
+                .onConflictDoUpdate({
+                  target: [seoMetadata.organizationId, seoMetadata.contentId, seoMetadata.locale],
+                  set: {
+                    metaTitle: snap.seo.metaTitle,
+                    metaDescription: snap.seo.metaDescription,
+                    canonicalUrl: snap.seo.canonicalUrl,
+                  },
+                });
+            } else if (snap.seo === null) {
+              await tx
+                .delete(seoMetadata)
+                .where(
+                  and(
+                    eq(seoMetadata.organizationId, ctx.organizationId),
+                    eq(seoMetadata.contentId, content.id),
+                    eq(seoMetadata.locale, locCode)
+                  )
+                );
+            }
+          }
+
+          // Mark any pre-existing localization rows (without clobbering their per-locale slugs!) as published
+          const publishedLocs = await tx
+            .update(contentLocalizations)
+            .set({ status: 'published' })
+            .where(
+              and(
+                eq(contentLocalizations.organizationId, ctx.organizationId),
+                eq(contentLocalizations.contentId, content.id)
+              )
+            )
+            .returning({ id: contentLocalizations.id });
+
+          if (publishedLocs.length === 0) {
+            await tx
+              .insert(locales)
+              .values({
+                organizationId: ctx.organizationId,
+                localeCode: 'en-US',
+                isDefault: true,
+              })
+              .onConflictDoNothing();
+
+            await tx.insert(contentLocalizations).values({
+              organizationId: ctx.organizationId,
+              contentId: content.id,
+              locale: 'en-US',
+              title: promotedPrimarySlug,
+              slug: promotedPrimarySlug,
+              status: 'published',
+            });
+          }
+        } else if (isUnpublishing) {
+          await tx
+            .update(contentLocalizations)
+            .set({ status: 'draft' })
+            .where(
+              and(
+                eq(contentLocalizations.organizationId, ctx.organizationId),
+                eq(contentLocalizations.contentId, content.id)
+              )
+            );
+        }
+
+        // Transactional audit log
+        await tx.insert(auditLogs).values({
+          organizationId: ctx.organizationId,
+          actorId: ctx.userId,
+          action: `workflow.${action}`,
+          resourceType: 'content',
+          resourceId: content.id,
+          metadataJson: {
+            fromStatus: content.status,
+            toStatus: evaluation.nextStatus,
+            ...(isPublishing && content.currentRevisionId
+              ? { publishedRevisionId: content.currentRevisionId }
+              : {}),
+          },
+        });
+
         return {
-          ok: false as const,
-          code: 'CONFLICT' as const,
-          message: 'Concurrent workflow state change detected',
+          ok: true as const,
+          data: { id: content.id, status: evaluation.nextStatus },
+        };
+      });
+    } catch (err: unknown) {
+      const e = err as { code?: string; cause?: { code?: string } };
+      if ((e?.code ?? e?.cause?.code) === '23505') {
+        return {
+          ok: false,
+          code: 'CONFLICT',
+          message: 'Cannot publish: another content item already uses this slug',
         };
       }
-
-      // Transactional audit log
-      await tx.insert(auditLogs).values({
-        organizationId: ctx.organizationId,
-        actorId: ctx.userId,
-        action: `workflow.${action}`,
-        resourceType: 'content',
-        resourceId: content.id,
-        metadataJson: {
-          fromStatus: content.status,
-          toStatus: evaluation.nextStatus,
-        },
-      });
-
-      return {
-        ok: true as const,
-        data: { id: content.id, status: evaluation.nextStatus },
-      };
-    });
+      throw err;
+    }
   }
 }

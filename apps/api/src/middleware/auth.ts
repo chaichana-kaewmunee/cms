@@ -9,24 +9,70 @@ import {
   users,
 } from '../db/schema';
 import { assertValidTenantId, withTenantContext } from '../db/tenant-context';
-import { hashToken } from '../security/crypto';
+import { hashSessionToken } from '../security/crypto';
 import type { AuthContext, PermissionCode } from '../modules/rbac/policy';
 
-const SESSION_COOKIE_NAME = 'cms_session';
+export const SESSION_COOKIE_NAME = 'cms_session';
+
+export interface AuthenticatedSessionUser {
+  userId: string;
+  email: string;
+}
+
+/**
+ * Validates the `cms_session` cookie using HMAC-SHA256 (`SESSION_SECRET`) and
+ * strictly enforces `users.status === 'active'`, non-revoked, and non-expired state.
+ */
+export async function resolveAuthenticatedUser(
+  cookie: Record<string, { value?: unknown } | undefined>
+): Promise<AuthenticatedSessionUser | null> {
+  const rawToken = cookie[SESSION_COOKIE_NAME]?.value;
+  if (typeof rawToken !== 'string' || rawToken.length === 0) {
+    return null;
+  }
+
+  const tokenHash = hashSessionToken(rawToken);
+  const [session] = await db
+    .select({
+      userId: users.id,
+      email: users.email,
+    })
+    .from(sessions)
+    .innerJoin(users, eq(sessions.userId, users.id))
+    .where(
+      and(
+        eq(sessions.tokenHash, tokenHash),
+        eq(users.status, 'active'),
+        isNull(sessions.revokedAt),
+        gt(sessions.expiresAt, new Date())
+      )
+    )
+    .limit(1);
+
+  return session ?? null;
+}
+
+/**
+ * Immediately revokes all active sessions for a user (e.g. on credential/account status change or logout-all).
+ */
+export async function revokeAllUserSessions(userId: string): Promise<void> {
+  await db
+    .update(sessions)
+    .set({ revokedAt: new Date() })
+    .where(and(eq(sessions.userId, userId), isNull(sessions.revokedAt)));
+}
 
 /**
  * Resolves a verified AuthContext from the `cms_session` cookie and `x-organization-id` header.
- * Fails closed (returns null) if session is missing/expired/revoked, tenant ID is invalid,
- * or user is not an active member of the organization.
+ * Fails closed (returns null) if session is missing/expired/revoked, user is suspended,
+ * tenant ID is invalid, or user is not an active member of the organization.
  */
 export async function resolveAuthContext(
   cookie: Record<string, { value?: unknown } | undefined>,
   headers: Record<string, string | undefined>
 ): Promise<AuthContext | null> {
-  const rawToken = cookie[SESSION_COOKIE_NAME]?.value;
   const orgId = headers['x-organization-id'];
-
-  if (typeof rawToken !== 'string' || rawToken.length === 0 || !orgId) {
+  if (!orgId) {
     return null;
   }
 
@@ -36,24 +82,8 @@ export async function resolveAuthContext(
     return null;
   }
 
-  const tokenHash = hashToken(rawToken);
-  const [session] = await db
-    .select({
-      userId: users.id,
-      userStatus: users.status,
-    })
-    .from(sessions)
-    .innerJoin(users, eq(sessions.userId, users.id))
-    .where(
-      and(
-        eq(sessions.tokenHash, tokenHash),
-        isNull(sessions.revokedAt),
-        gt(sessions.expiresAt, new Date())
-      )
-    )
-    .limit(1);
-
-  if (!session || session.userStatus !== 'active') {
+  const session = await resolveAuthenticatedUser(cookie);
+  if (!session) {
     return null;
   }
 
@@ -81,6 +111,7 @@ export async function resolveAuthContext(
       .where(
         and(
           eq(memberRoles.organizationId, orgId),
+          eq(rolePermissions.organizationId, orgId),
           eq(memberRoles.organizationMemberId, member.id)
         )
       );

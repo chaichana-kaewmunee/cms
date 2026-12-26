@@ -58,4 +58,68 @@ describe('Workflow State Machine', () => {
     });
     expect(res).toEqual({ ok: true, nextStatus: 'published' });
   });
+
+  test('BUG-05: publisher can unpublish live content; author cannot', () => {
+    const admin = makeCtx('admin-1', 'admin');
+    expect(
+      evaluateWorkflowTransition({
+        ctx: admin,
+        action: 'unpublish',
+        currentStatus: 'published',
+        contentAuthorId: 'author-1',
+      })
+    ).toEqual({ ok: true, nextStatus: 'draft' });
+
+    const author = makeCtx('author-1', 'author');
+    const denied = evaluateWorkflowTransition({
+      ctx: author,
+      action: 'unpublish',
+      currentStatus: 'published',
+      contentAuthorId: 'author-1',
+    });
+    expect(denied.ok).toBe(false);
+    if (!denied.ok) expect(denied.code).toBe('FORBIDDEN');
+  });
+
+  test('BUG-05: unpublish of never-published draft is rejected; draft with live revision is allowed', () => {
+    const admin = makeCtx('admin-1', 'admin');
+    const neverPublished = evaluateWorkflowTransition({
+      ctx: admin,
+      action: 'unpublish',
+      currentStatus: 'draft',
+      contentAuthorId: 'author-1',
+    });
+    expect(neverPublished.ok).toBe(false);
+
+    expect(
+      evaluateWorkflowTransition({
+        ctx: admin,
+        action: 'unpublish',
+        currentStatus: 'draft',
+        contentAuthorId: 'author-1',
+        hasPublishedRevision: true,
+      })
+    ).toEqual({ ok: true, nextStatus: 'draft' });
+  });
+
+  test('BUG-05: author can withdraw own submission; other author cannot', () => {
+    const author = makeCtx('author-1', 'author');
+    expect(
+      evaluateWorkflowTransition({
+        ctx: author,
+        action: 'withdraw_review',
+        currentStatus: 'in_review',
+        contentAuthorId: 'author-1',
+      })
+    ).toEqual({ ok: true, nextStatus: 'draft' });
+
+    const other = makeCtx('author-2', 'author');
+    const denied = evaluateWorkflowTransition({
+      ctx: other,
+      action: 'withdraw_review',
+      currentStatus: 'in_review',
+      contentAuthorId: 'author-1',
+    });
+    expect(denied.ok).toBe(false);
+  });
 });

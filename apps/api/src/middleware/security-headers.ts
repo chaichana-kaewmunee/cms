@@ -1,4 +1,5 @@
 import { Elysia } from 'elysia';
+import { isSecureTransportMode } from '../security/config';
 
 export const SECURITY_HEADERS: Record<string, string> = {
   'Content-Security-Policy':
@@ -20,7 +21,7 @@ export const securityHeaders = new Elysia({ name: 'security-headers' }).onAfterH
       set.headers['Content-Security-Policy'] =
         "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; img-src 'self' data: https:; font-src 'self' data: https:";
     }
-    if (process.env.NODE_ENV === 'production') {
+    if (isSecureTransportMode()) {
       set.headers['Strict-Transport-Security'] = 'max-age=31536000; includeSubDomains';
     }
   }

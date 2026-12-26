@@ -2,8 +2,8 @@ node_modules/
 dist/
 build/
 .env
-.env.local
-.env.*.local
+.env.*
+!.env.example
 *.log
 .DS_Store
 Thumbs.db
@@ -11,8 +11,11 @@ Thumbs.db
 *.dump
 *.sql.gz
 backups/
+.storage/
+.spannercg/
 coverage/
 playwright-report/
 test-results/
 playwright/.cache/
 .playwright/
+.spannercg/

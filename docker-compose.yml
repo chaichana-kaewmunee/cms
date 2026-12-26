@@ -5,9 +5,9 @@ services:
     environment:
       POSTGRES_DB: secure_cms
       POSTGRES_USER: cms_owner
-      POSTGRES_PASSWORD: cms_owner_password
+      POSTGRES_PASSWORD: ${CMS_OWNER_DB_PASSWORD:?CMS_OWNER_DB_PASSWORD must be set}
     ports:
-      - "5433:5432"
+      - "127.0.0.1:5433:5432"
     volumes:
       - cms_pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -15,17 +15,42 @@ services:
       interval: 5s
       timeout: 5s
       retries: 5
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 1G
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
 
   cms-redis:
     image: redis:7-alpine
     container_name: secure-cms-redis
+    environment:
+      CMS_REDIS_PASSWORD: ${CMS_REDIS_PASSWORD:?CMS_REDIS_PASSWORD must be set}
+    command: ["redis-server", "--requirepass", "${CMS_REDIS_PASSWORD:?CMS_REDIS_PASSWORD must be set}"]
     ports:
-      - "6380:6379"
+      - "127.0.0.1:6380:6379"
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD-SHELL", "redis-cli -a \"$$CMS_REDIS_PASSWORD\" ping | grep -q PONG"]
       interval: 5s
       timeout: 5s
       retries: 5
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
 
 volumes:
   cms_pgdata:

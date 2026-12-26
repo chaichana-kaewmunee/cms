@@ -1,20 +1,70 @@
-import { useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import type { BlockDocument, ContentBlock } from '@secure-cms/shared';
-import { cmsApi } from '../services/api';
+import { API_BASE, cmsApi } from '../services/api';
+import { switchEditorLocale, type EditorLocale } from './locale-switch';
+
+export interface BlockEditorSaveMeta {
+  slug: string;
+  locale: string;
+  metaTitle?: string;
+  metaDescription?: string;
+  canonicalUrl?: string | null;
+}
 
 interface BlockEditorProps {
   orgId?: string;
+  initialSlug?: string;
+  initialLocale?: string;
+  initialSeo?: {
+    metaTitle?: string;
+    metaDescription?: string;
+    canonicalUrl?: string | null;
+  } | null;
   initialDocument?: BlockDocument;
-  onSave?: (doc: BlockDocument, meta: { slug: string; locale: string }) => void;
+  saving?: boolean;
+  onLocaleChange?: (nextLocale: EditorLocale) => void | Promise<boolean | void>;
+  onCancel?: () => void;
+  onSave?: (doc: BlockDocument, meta: BlockEditorSaveMeta) => void | Promise<void>;
 }
 
-export function BlockEditor({ orgId, initialDocument, onSave }: BlockEditorProps) {
-  const [slug, setSlug] = useState('new-article');
-  const [locale, setLocale] = useState<'en-US' | 'th-TH'>('en-US');
-  const [metaTitle, setMetaTitle] = useState('');
-  const [metaDescription, setMetaDescription] = useState('');
-  const [canonicalUrl, setCanonicalUrl] = useState('');
-  const [uploadStatus, setUploadStatus] = useState<string | null>(null);
+function formatSlug(input: string): string {
+  return input
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9-\s]/g, '')
+    .replace(/\s+/g, '-')
+    .replace(/-+/g, '-');
+}
+
+export function BlockEditor({
+  orgId,
+  initialSlug,
+  initialLocale,
+  initialSeo,
+  initialDocument,
+  saving = false,
+  onLocaleChange,
+  onCancel,
+  onSave,
+}: BlockEditorProps) {
+  const formId = useId();
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const [slug, setSlug] = useState(initialSlug ?? 'new-article');
+  const [slugTouched, setSlugTouched] = useState(Boolean(initialSlug));
+  const [slugError, setSlugError] = useState<string | null>(null);
+  const [locale, setLocale] = useState<EditorLocale>(
+    initialLocale === 'th-TH' ? 'th-TH' : 'en-US'
+  );
+  const [localeChanging, setLocaleChanging] = useState(false);
+  const [localeError, setLocaleError] = useState<string | null>(null);
+  const [metaTitle, setMetaTitle] = useState(initialSeo?.metaTitle ?? '');
+  const [metaDescription, setMetaDescription] = useState(initialSeo?.metaDescription ?? '');
+  const [canonicalUrl, setCanonicalUrl] = useState(initialSeo?.canonicalUrl ?? '');
+  const [uploadStatus, setUploadStatus] = useState<{
+    type: 'info' | 'error' | 'success';
+    text: string;
+  } | null>(null);
 
   const [blocks, setBlocks] = useState<ContentBlock[]>(
     initialDocument?.blocks ?? [
@@ -43,21 +93,24 @@ export function BlockEditor({ orgId, initialDocument, onSave }: BlockEditorProps
 
   const handleImageUpload = async (file: File | undefined) => {
     if (!file || !orgId) return;
-    setUploadStatus('Uploading...');
+    setUploadStatus({ type: 'info', text: 'Uploading image...' });
     const res = await cmsApi.uploadMedia(orgId, file);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
     if (!res.ok) {
-      setUploadStatus(res.error);
+      setUploadStatus({ type: 'error', text: res.error });
       return;
     }
-    const mediaId = res.data.storageKey.split('/')[1] ?? crypto.randomUUID();
+    const mediaId = res.data.id;
     setBlocks((prev) => [
       ...prev,
       { id: crypto.randomUUID(), type: 'image', data: { mediaId, alt: file.name } },
     ]);
-    setUploadStatus(`Uploaded (${res.data.mime})`);
+    setUploadStatus({ type: 'success', text: `Image added (${res.data.mime})` });
   };
 
-  const updateText = (id: string, text: string) => {
+  const updateText = (id: string, text: string, index: number) => {
     setBlocks((prev) =>
       prev.map((b) => {
         if (b.id !== id) return b;
@@ -70,141 +123,384 @@ export function BlockEditor({ orgId, initialDocument, onSave }: BlockEditorProps
         return b;
       })
     );
+    if (!slugTouched && index === 0 && text.trim().length > 0) {
+      const auto = formatSlug(text);
+      if (auto.length > 0) setSlug(auto);
+    }
+  };
+
+  const updateHeadingLevel = (id: string, level: 1 | 2 | 3 | 4 | 5 | 6) => {
+    setBlocks((prev) =>
+      prev.map((b) => (b.id === id && b.type === 'heading' ? { ...b, data: { ...b.data, level } } : b))
+    );
+  };
+
+  const updateImageAlt = (id: string, alt: string) => {
+    setBlocks((prev) =>
+      prev.map((b) => (b.id === id && b.type === 'image' ? { ...b, data: { ...b.data, alt } } : b))
+    );
+  };
+
+  const moveBlock = (index: number, direction: -1 | 1) => {
+    const nextIndex = index + direction;
+    if (nextIndex < 0 || nextIndex >= blocks.length) return;
+    setBlocks((prev) => {
+      const copy = [...prev];
+      const [moved] = copy.splice(index, 1);
+      if (moved) copy.splice(nextIndex, 0, moved);
+      return copy;
+    });
   };
 
   const removeBlock = (id: string) => {
     setBlocks((prev) => prev.filter((b) => b.id !== id));
   };
 
+  const handleSaveClick = () => {
+    if (!onSave || saving || localeChanging) return;
+    const cleanedSlug = formatSlug(slug);
+    if (!cleanedSlug) {
+      setSlugError('Enter a valid URL slug using letters, numbers, or hyphens.');
+      return;
+    }
+    setSlugError(null);
+    setSlug(cleanedSlug);
+    void onSave(
+      { schemaVersion: 1, blocks },
+      {
+        slug: cleanedSlug,
+        locale,
+        metaTitle: metaTitle.trim(),
+        metaDescription: metaDescription.trim(),
+        canonicalUrl: canonicalUrl.trim() ? canonicalUrl.trim() : null,
+      }
+    );
+  };
+
   return (
     <section aria-label="Block Editor">
-      <div style={{ display: 'flex', gap: 8, marginBottom: 16, flexWrap: 'wrap', alignItems: 'center' }}>
+      <div
+        className="cms-panel"
+        style={{
+          padding: '12px 16px',
+          marginBottom: 16,
+          display: 'flex',
+          gap: 8,
+          flexWrap: 'wrap',
+          alignItems: 'center',
+        }}
+      >
         <button type="button" className="cms-btn" onClick={() => addBlock('heading')}>
           Add heading
         </button>
         <button type="button" className="cms-btn" onClick={() => addBlock('paragraph')}>
           Add paragraph
         </button>
-        <label className="cms-btn" style={{ cursor: 'pointer' }}>
-          Upload image
-          <input
-            type="file"
-            accept="image/png,image/jpeg,image/webp"
-            style={{ display: 'none' }}
-            onChange={(e) => void handleImageUpload(e.target.files?.[0])}
-          />
-        </label>
+        {orgId && (
+          <>
+            <button
+              type="button"
+              className="cms-btn"
+              onClick={() => fileInputRef.current?.click()}
+            >
+              Upload image
+            </button>
+            <input
+              ref={fileInputRef}
+              id={`${formId}-file`}
+              type="file"
+              className="sr-only"
+              tabIndex={-1}
+              accept="image/png,image/jpeg,image/webp"
+              onChange={(e) => void handleImageUpload(e.target.files?.[0])}
+            />
+          </>
+        )}
+
         {uploadStatus && (
-          <span style={{ fontSize: '0.8125rem', color: 'var(--ink-muted)' }}>{uploadStatus}</span>
-        )}
-        {onSave && (
-          <button
-            type="button"
-            className="cms-btn cms-btn-primary"
-            onClick={() => onSave({ schemaVersion: 1, blocks }, { slug, locale })}
-            style={{ marginLeft: 'auto' }}
+          <span
+            role={uploadStatus.type === 'error' ? 'alert' : 'status'}
+            style={{
+              fontSize: '0.8125rem',
+              color:
+                uploadStatus.type === 'error'
+                  ? 'var(--danger-ink)'
+                  : uploadStatus.type === 'success'
+                    ? 'var(--success-ink)'
+                    : 'var(--ink-muted)',
+            }}
           >
-            Save draft
-          </button>
+            {uploadStatus.text}
+          </span>
         )}
+
+        <div style={{ marginLeft: 'auto', display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          {onCancel && (
+            <button type="button" className="cms-btn" disabled={saving} onClick={onCancel}>
+              Cancel
+            </button>
+          )}
+          {onSave && (
+            <button
+              type="button"
+              className="cms-btn cms-btn-primary"
+              disabled={saving || localeChanging || blocks.length === 0}
+              onClick={handleSaveClick}
+            >
+              {saving ? 'Saving...' : initialSlug ? 'Save new revision' : 'Save draft'}
+            </button>
+          )}
+        </div>
       </div>
 
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 14, marginBottom: 24 }}>
-        {blocks.map((block) => (
-          <div key={block.id} className="cms-block-card">
-            <div
-              style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                marginBottom: 8,
-              }}
-            >
-              <span style={{ fontSize: '0.75rem', color: 'var(--ink-muted)', fontWeight: 500 }}>
-                {block.type === 'heading'
-                  ? `Heading H${block.data.level}`
-                  : block.type === 'paragraph'
-                    ? 'Paragraph'
-                    : 'Image'}
-              </span>
-              <button
-                type="button"
-                className="cms-btn"
-                style={{ padding: '4px 10px', fontSize: '0.75rem' }}
-                onClick={() => removeBlock(block.id)}
-              >
-                Remove
+      <div className="cms-editor-layout">
+        <div className="cms-editor-canvas">
+          {blocks.length === 0 ? (
+            <div className="cms-panel cms-empty-state">
+              <p className="cms-empty-title">Document has no blocks</p>
+              <p className="cms-empty-desc">
+                Add a heading or paragraph above to start writing.
+              </p>
+              <button type="button" className="cms-btn" onClick={() => addBlock('heading')}>
+                Add first heading
               </button>
             </div>
-            {block.type === 'heading' && (
-              <input
-                type="text"
-                className="cms-block-input-heading"
-                value={block.data.text}
-                onChange={(e) => updateText(block.id, e.target.value)}
-                placeholder="Write a heading..."
-              />
-            )}
-            {block.type === 'paragraph' && (
-              <textarea
-                className="cms-block-input-body"
-                value={block.data.text}
-                onChange={(e) => updateText(block.id, e.target.value)}
-                placeholder="Write paragraph content..."
-                rows={3}
-              />
-            )}
-            {block.type === 'image' && (
-              <div style={{ fontSize: '0.875rem', color: 'var(--ink-muted)' }}>
-                Media {block.data.mediaId} — {block.data.alt}
+          ) : (
+            blocks.map((block, index) => (
+              <div key={block.id} className="cms-block-card">
+                <div className="cms-block-header">
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <span className="cms-hint" style={{ fontWeight: 600 }}>
+                      {block.type === 'heading'
+                        ? `Heading`
+                        : block.type === 'paragraph'
+                          ? 'Paragraph'
+                          : 'Image'}
+                    </span>
+                    {block.type === 'heading' && (
+                      <select
+                        aria-label={`Heading level for block ${index + 1}`}
+                        className="cms-select"
+                        style={{ minHeight: 28, padding: '2px 8px', width: 'auto', fontSize: '0.75rem' }}
+                        value={block.data.level}
+                        onChange={(e) =>
+                          updateHeadingLevel(
+                            block.id,
+                            Number(e.target.value) as 1 | 2 | 3 | 4 | 5 | 6
+                          )
+                        }
+                      >
+                        <option value={1}>H1</option>
+                        <option value={2}>H2</option>
+                        <option value={3}>H3</option>
+                        <option value={4}>H4</option>
+                      </select>
+                    )}
+                  </div>
+
+                  <div className="cms-block-controls">
+                    <button
+                      type="button"
+                      className="cms-btn cms-btn-sm"
+                      disabled={index === 0}
+                      aria-label={`Move block ${index + 1} up`}
+                      onClick={() => moveBlock(index, -1)}
+                    >
+                      Up
+                    </button>
+                    <button
+                      type="button"
+                      className="cms-btn cms-btn-sm"
+                      disabled={index === blocks.length - 1}
+                      aria-label={`Move block ${index + 1} down`}
+                      onClick={() => moveBlock(index, 1)}
+                    >
+                      Down
+                    </button>
+                    <button
+                      type="button"
+                      className="cms-btn cms-btn-sm cms-btn-danger-outline"
+                      aria-label={`Remove block ${index + 1}`}
+                      onClick={() => removeBlock(block.id)}
+                    >
+                      Remove
+                    </button>
+                  </div>
+                </div>
+
+                {block.type === 'heading' && (
+                  <input
+                    type="text"
+                    aria-label={`Heading text for block ${index + 1}`}
+                    className="cms-block-input-heading"
+                    value={block.data.text}
+                    onChange={(e) => updateText(block.id, e.target.value, index)}
+                    placeholder="Write a clear heading..."
+                  />
+                )}
+
+                {block.type === 'paragraph' && (
+                  <textarea
+                    aria-label={`Paragraph text for block ${index + 1}`}
+                    className="cms-block-input-body"
+                    value={block.data.text}
+                    onChange={(e) => updateText(block.id, e.target.value, index)}
+                    placeholder="Write paragraph content..."
+                    rows={4}
+                  />
+                )}
+
+                {block.type === 'image' && (
+                  <div style={{ display: 'grid', gap: 8 }}>
+                    {orgId && (
+                      <img
+                        src={`${API_BASE}/api/v1/media/${block.data.mediaId}?orgId=${encodeURIComponent(orgId)}`}
+                        alt={block.data.alt}
+                        loading="lazy"
+                        style={{
+                          maxWidth: '100%',
+                          maxHeight: 220,
+                          objectFit: 'contain',
+                          borderRadius: 6,
+                          background: 'var(--bg-subtle)',
+                        }}
+                      />
+                    )}
+                    <div className="cms-hint">
+                      Media ID: <code className="cms-code">{block.data.mediaId}</code>
+                    </div>
+                    <div className="cms-field">
+                      <label htmlFor={`${formId}-alt-${block.id}`} className="cms-label">
+                        Alt text (for screen readers)
+                      </label>
+                      <input
+                        id={`${formId}-alt-${block.id}`}
+                        type="text"
+                        className="cms-input"
+                        value={block.data.alt}
+                        onChange={(e) => updateImageAlt(block.id, e.target.value)}
+                        placeholder="Describe what this image shows"
+                      />
+                    </div>
+                  </div>
+                )}
               </div>
+            ))
+          )}
+        </div>
+
+        <aside className="cms-panel" aria-label="Document settings" style={{ display: 'grid', gap: 14 }}>
+          <h3 style={{ margin: 0, fontSize: '0.9375rem', fontWeight: 700 }}>
+            Document & SEO settings
+          </h3>
+
+          <div className="cms-field">
+            <label htmlFor={`${formId}-slug`} className="cms-label">
+              URL slug <span style={{ color: 'var(--danger-ink)' }}>*</span>
+            </label>
+            <input
+              id={`${formId}-slug`}
+              type="text"
+              required
+              className="cms-input"
+              aria-invalid={slugError ? 'true' : undefined}
+              value={slug}
+              onChange={(e) => {
+                setSlugTouched(true);
+                setSlug(e.target.value);
+                if (slugError) setSlugError(null);
+              }}
+              placeholder="e.g. security-guide"
+            />
+            {slugError ? (
+              <span role="alert" className="cms-hint" style={{ color: 'var(--danger-ink)' }}>
+                {slugError}
+              </span>
+            ) : (
+              <span className="cms-hint">Lowercase letters, numbers, and hyphens.</span>
             )}
           </div>
-        ))}
-      </div>
 
-      <div className="cms-block-card" style={{ display: 'grid', gap: 12 }}>
-        <h3 style={{ margin: 0, fontSize: '0.9375rem' }}>SEO & Localization</h3>
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 140px', gap: 10 }}>
-          <input
-            type="text"
-            value={slug}
-            onChange={(e) => setSlug(e.target.value)}
-            placeholder="URL slug"
-            style={{ padding: '8px 10px', border: '1px solid var(--border-subtle)', borderRadius: 6 }}
-          />
-          <select
-            value={locale}
-            onChange={(e) => setLocale(e.target.value as 'en-US' | 'th-TH')}
-            style={{ padding: '8px 10px', border: '1px solid var(--border-subtle)', borderRadius: 6 }}
-          >
-            <option value="en-US">en-US</option>
-            <option value="th-TH">th-TH</option>
-          </select>
-        </div>
-        <input
-          type="text"
-          maxLength={70}
-          value={metaTitle}
-          onChange={(e) => setMetaTitle(e.target.value)}
-          placeholder="Meta title (max 70 chars)"
-          style={{ padding: '8px 10px', border: '1px solid var(--border-subtle)', borderRadius: 6 }}
-        />
-        <textarea
-          maxLength={160}
-          rows={2}
-          value={metaDescription}
-          onChange={(e) => setMetaDescription(e.target.value)}
-          placeholder="Meta description (max 160 chars)"
-          style={{ padding: '8px 10px', border: '1px solid var(--border-subtle)', borderRadius: 6 }}
-        />
-        <input
-          type="url"
-          value={canonicalUrl}
-          onChange={(e) => setCanonicalUrl(e.target.value)}
-          placeholder="Canonical URL (https://...)"
-          style={{ padding: '8px 10px', border: '1px solid var(--border-subtle)', borderRadius: 6 }}
-        />
+          <div className="cms-field">
+            <label htmlFor={`${formId}-locale`} className="cms-label">
+              Language locale
+            </label>
+            <select
+              id={`${formId}-locale`}
+              className="cms-select"
+              value={locale}
+              disabled={localeChanging}
+              onChange={(e) => {
+                const next = e.target.value as EditorLocale;
+                setLocaleChanging(true);
+                setLocaleError(null);
+                void switchEditorLocale(locale, next, onLocaleChange).then((outcome) => {
+                  setLocaleChanging(false);
+                  setLocale(outcome.locale);
+                  setLocaleError(outcome.error);
+                });
+              }}
+            >
+              <option value="en-US">English (en-US)</option>
+              <option value="th-TH">Thai (th-TH)</option>
+            </select>
+            {localeError ? (
+              <span role="alert" className="cms-hint" style={{ color: 'var(--danger-ink)' }}>
+                {localeError}
+              </span>
+            ) : null}
+          </div>
+
+          <div className="cms-field">
+            <div className="cms-field-row">
+              <label htmlFor={`${formId}-meta-title`} className="cms-label">
+                SEO title
+              </label>
+              <span className="cms-hint">{metaTitle.length}/70</span>
+            </div>
+            <input
+              id={`${formId}-meta-title`}
+              type="text"
+              maxLength={70}
+              className="cms-input"
+              value={metaTitle}
+              onChange={(e) => setMetaTitle(e.target.value)}
+              placeholder="Search result title"
+            />
+          </div>
+
+          <div className="cms-field">
+            <div className="cms-field-row">
+              <label htmlFor={`${formId}-meta-desc`} className="cms-label">
+                SEO description
+              </label>
+              <span className="cms-hint">{metaDescription.length}/160</span>
+            </div>
+            <textarea
+              id={`${formId}-meta-desc`}
+              maxLength={160}
+              rows={3}
+              className="cms-textarea"
+              value={metaDescription}
+              onChange={(e) => setMetaDescription(e.target.value)}
+              placeholder="Short summary for search engines"
+            />
+          </div>
+
+          <div className="cms-field">
+            <label htmlFor={`${formId}-canonical`} className="cms-label">
+              Canonical URL
+            </label>
+            <input
+              id={`${formId}-canonical`}
+              type="url"
+              className="cms-input"
+              value={canonicalUrl}
+              onChange={(e) => setCanonicalUrl(e.target.value)}
+              placeholder="https://example.com/article"
+            />
+          </div>
+        </aside>
       </div>
     </section>
   );

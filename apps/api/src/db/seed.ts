@@ -1,3 +1,4 @@
+import { eq } from 'drizzle-orm';
 import { db, sqlClient } from './index';
 import {
   apiKeys,
@@ -104,7 +105,7 @@ async function seed() {
       if (permissionId) {
         await db
           .insert(rolePermissions)
-          .values({ roleId, permissionId })
+          .values({ organizationId: orgId, roleId, permissionId })
           .onConflictDoNothing();
       }
     }
@@ -181,6 +182,13 @@ async function seed() {
         createdBy: ownerId,
       })
       .returning();
+
+    if (rev) {
+      await db
+        .update(contents)
+        .set({ currentRevisionId: rev.id, publishedRevisionId: rev.id })
+        .where(eq(contents.id, content.id));
+    }
 
     await db
       .insert(contentLocalizations)

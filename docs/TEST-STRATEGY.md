@@ -9,11 +9,12 @@
 ## 2. Commands
 | Suite | Command |
 | :--- | :--- |
+| Monorepo Typecheck (`shared`, `api`, `web`) | `bun run typecheck` |
 | Unit & Security Policy | `bun run test` |
-| Web Typecheck | `bun --filter @secure-cms/web typecheck` |
+| Production Bundle Build (`api`, `web`) | `bun run build` |
 | Dependency Audit | `bun audit` |
-| PostgreSQL Integration | `docker compose up -d` then `RUN_DB_INTEGRATION=1 bun run test` |
-| Playwright E2E | `bunx playwright test` |
+| PostgreSQL 2-Tenant RLS & Immutability Integration | `docker compose up -d` then `RUN_DB_INTEGRATION=1 DATABASE_URL=postgres://cms_app:cms_app_password@localhost:5433/secure_cms bun test` |
+| Playwright E2E & Editorial Lifecycle | `bunx playwright test` |
 
 ## 3. Quality Gates
 - **Unit & Security Policy**: 100% pass (`0 fail`).

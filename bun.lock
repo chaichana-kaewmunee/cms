@@ -20,7 +20,7 @@
         "postgres": "^3.4.5",
       },
       "devDependencies": {
-        "@types/bun": "latest",
+        "@types/bun": "1.5.0",
         "drizzle-kit": "^0.30.0",
         "typescript": "^5.7.2",
       },

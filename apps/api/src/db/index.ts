@@ -1,8 +1,9 @@
 import postgres from 'postgres';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import * as schema from './schema';
+import { isProductionMode } from '../security/config';
 
-if (process.env.NODE_ENV === 'production' && !process.env.DATABASE_URL) {
+if (isProductionMode() && !process.env.DATABASE_URL) {
   throw new Error('DATABASE_URL must be set in production');
 }
 

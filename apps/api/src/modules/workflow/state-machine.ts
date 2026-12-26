@@ -9,18 +9,25 @@ export type WorkflowStatus =
 
 export type WorkflowAction =
   | 'submit_review'
+  | 'withdraw_review'
   | 'approve'
   | 'request_changes'
-  | 'publish';
+  | 'publish'
+  | 'unpublish';
 
 const ALLOWED_TRANSITIONS: Record<
   WorkflowAction,
   { from: readonly WorkflowStatus[]; to: WorkflowStatus }
 > = {
   submit_review: { from: ['draft', 'changes_requested'], to: 'in_review' },
+  withdraw_review: { from: ['in_review'], to: 'draft' },
   approve: { from: ['in_review'], to: 'approved' },
   request_changes: { from: ['in_review'], to: 'changes_requested' },
   publish: { from: ['approved'], to: 'published' },
+  unpublish: {
+    from: ['published', 'draft', 'in_review', 'changes_requested', 'approved'],
+    to: 'draft',
+  },
 };
 
 export type TransitionResult =
@@ -32,9 +39,18 @@ export function evaluateWorkflowTransition(params: {
   action: WorkflowAction;
   currentStatus: WorkflowStatus;
   contentAuthorId: string;
+  hasPublishedRevision?: boolean;
 }): TransitionResult {
-  const { ctx, action, currentStatus, contentAuthorId } = params;
+  const { ctx, action, currentStatus, contentAuthorId, hasPublishedRevision = false } = params;
   const rule = ALLOWED_TRANSITIONS[action];
+
+  if (action === 'unpublish' && currentStatus !== 'published' && !hasPublishedRevision) {
+    return {
+      ok: false,
+      code: 'CONFLICT',
+      message: 'Content is not currently published',
+    };
+  }
 
   if (!rule.from.includes(currentStatus)) {
     return {
@@ -44,9 +60,13 @@ export function evaluateWorkflowTransition(params: {
     };
   }
 
-  if (action === 'submit_review') {
+  if (action === 'submit_review' || action === 'withdraw_review') {
     if (!hasPermission(ctx, 'content:update', contentAuthorId)) {
-      return { ok: false, code: 'FORBIDDEN', message: 'Insufficient permissions to submit review' };
+      return {
+        ok: false,
+        code: 'FORBIDDEN',
+        message: `Insufficient permissions to ${action.replace('_', ' ')}`,
+      };
     }
   } else if (action === 'approve') {
     if (!canApproveContent(ctx, contentAuthorId)) {
@@ -60,9 +80,13 @@ export function evaluateWorkflowTransition(params: {
     if (!hasPermission(ctx, 'content:review')) {
       return { ok: false, code: 'FORBIDDEN', message: 'Insufficient permissions to request changes' };
     }
-  } else if (action === 'publish') {
+  } else if (action === 'publish' || action === 'unpublish') {
     if (!hasPermission(ctx, 'content:publish')) {
-      return { ok: false, code: 'FORBIDDEN', message: 'Insufficient permissions to publish' };
+      return {
+        ok: false,
+        code: 'FORBIDDEN',
+        message: `Insufficient permissions to ${action}`,
+      };
     }
   }
 
