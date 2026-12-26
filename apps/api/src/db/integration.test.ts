@@ -15,7 +15,6 @@ import { createApp } from '../index';
 
 const runIntegration = process.env.RUN_DB_INTEGRATION === '1';
 
-const ORG_A_ID = '5e1154b7-f78b-48b6-b5ff-f8b1387eddc2'; // Seeded Acme Editorial
 const ORG_B_ID = '8b8c9d0e-1111-4222-8333-444455556666'; // Isolated Tenant B fixture
 
 function resolveOwnerConnectionString(): string {
@@ -29,6 +28,7 @@ function resolveOwnerConnectionString(): string {
 
 describe.skipIf(!runIntegration)('PostgreSQL RLS & Least-Privilege Integrity Integration', () => {
   let ownerSql: ReturnType<typeof postgres> | null = null;
+  let orgAId = '';
   let seededUserId = '';
   let orgBTypeId = '';
   let orgBMediaId = '';
@@ -37,6 +37,12 @@ describe.skipIf(!runIntegration)('PostgreSQL RLS & Least-Privilege Integrity Int
 
   beforeAll(async () => {
     ownerSql = postgres(resolveOwnerConnectionString(), { max: 2 });
+
+    const orgRows = await ownerSql`SELECT id FROM organizations WHERE slug = 'acme-editorial' LIMIT 1`;
+    if (!orgRows[0]?.id) {
+      throw new Error('Integration test requires seeded acme-editorial organization (run seed.ts first)');
+    }
+    orgAId = String(orgRows[0].id);
 
     const userRows = await ownerSql`SELECT id FROM users ORDER BY created_at ASC LIMIT 1`;
     if (!userRows[0]?.id) {
@@ -89,7 +95,7 @@ describe.skipIf(!runIntegration)('PostgreSQL RLS & Least-Privilege Integrity Int
     orgBMediaId = String(mediaRows[0]!.id);
 
     const typeARows = await ownerSql`
-      SELECT id FROM content_types WHERE organization_id = ${ORG_A_ID} ORDER BY created_at ASC LIMIT 1
+      SELECT id FROM content_types WHERE organization_id = ${orgAId} ORDER BY created_at ASC LIMIT 1
     `;
     orgATypeId = String(typeARows[0]!.id);
   });
@@ -111,9 +117,9 @@ describe.skipIf(!runIntegration)('PostgreSQL RLS & Least-Privilege Integrity Int
   });
 
   test('strictly isolates contents and role_permissions between Tenant A and Tenant B via RLS', async () => {
-    const orgAContents = await withTenantContext(db, ORG_A_ID, (tx) => tx.select().from(contents));
+    const orgAContents = await withTenantContext(db, orgAId, (tx) => tx.select().from(contents));
     expect(orgAContents.length).toBeGreaterThan(0);
-    expect(orgAContents.every((r) => r.organizationId === ORG_A_ID)).toBe(true);
+    expect(orgAContents.every((r) => r.organizationId === orgAId)).toBe(true);
     expect(orgAContents.some((r) => r.slug === 'tenant-b-confidential')).toBe(false);
 
     const orgBContents = await withTenantContext(db, ORG_B_ID, (tx) => tx.select().from(contents));
@@ -121,11 +127,11 @@ describe.skipIf(!runIntegration)('PostgreSQL RLS & Least-Privilege Integrity Int
     expect(orgBContents[0]?.organizationId).toBe(ORG_B_ID);
     expect(orgBContents[0]?.slug).toBe('tenant-b-confidential');
 
-    const orgARolePerms = await withTenantContext(db, ORG_A_ID, (tx) =>
+    const orgARolePerms = await withTenantContext(db, orgAId, (tx) =>
       tx.select().from(rolePermissions)
     );
     expect(orgARolePerms.length).toBeGreaterThan(0);
-    expect(orgARolePerms.every((rp) => rp.organizationId === ORG_A_ID)).toBe(true);
+    expect(orgARolePerms.every((rp) => rp.organizationId === orgAId)).toBe(true);
 
     const orgBRolePerms = await withTenantContext(db, ORG_B_ID, (tx) =>
       tx.select().from(rolePermissions)
@@ -136,7 +142,7 @@ describe.skipIf(!runIntegration)('PostgreSQL RLS & Least-Privilege Integrity Int
 
   test('blocks cross-tenant INSERT when row organization_id mismatches active SET LOCAL tenant', async () => {
     await expect(
-      withTenantContext(db, ORG_A_ID, (tx) =>
+      withTenantContext(db, orgAId, (tx) =>
         tx.insert(contents).values({
           organizationId: ORG_B_ID,
           contentTypeId: orgBTypeId,
@@ -148,12 +154,12 @@ describe.skipIf(!runIntegration)('PostgreSQL RLS & Least-Privilege Integrity Int
     ).rejects.toThrow();
 
     // Verify active Role in Tenant A cannot see Tenant B roles
-    const visibleRolesInA = await withTenantContext(db, ORG_A_ID, (tx) =>
+    const visibleRolesInA = await withTenantContext(db, orgAId, (tx) =>
       tx.select().from(roles).where(eq(roles.organizationId, ORG_B_ID))
     );
     expect(visibleRolesInA.length).toBe(0);
 
-    const visibleTypesInA = await withTenantContext(db, ORG_A_ID, (tx) =>
+    const visibleTypesInA = await withTenantContext(db, orgAId, (tx) =>
       tx.select().from(contentTypes).where(eq(contentTypes.organizationId, ORG_B_ID))
     );
     expect(visibleTypesInA.length).toBe(0);
@@ -227,7 +233,7 @@ describe.skipIf(!runIntegration)('PostgreSQL RLS & Least-Privilege Integrity Int
     const userId = String(userRows[0]!.id);
     await ownerSql!`
       INSERT INTO organization_members (organization_id, user_id, status)
-      VALUES (${ORG_A_ID}, ${userId}, 'active')
+      VALUES (${orgAId}, ${userId}, 'active')
     `;
     const rawToken = generateSessionToken();
     await ownerSql!`
@@ -252,7 +258,7 @@ describe.skipIf(!runIntegration)('PostgreSQL RLS & Least-Privilege Integrity Int
     const res = await service.create(
       {
         userId: seededUserId,
-        organizationId: ORG_A_ID,
+        organizationId: orgAId,
         permissions: new Set(SYSTEM_ROLE_PERMISSIONS.owner),
       },
       {
@@ -273,11 +279,11 @@ describe.skipIf(!runIntegration)('PostgreSQL RLS & Least-Privilege Integrity Int
     const res = await service.create(
       {
         userId: seededUserId,
-        organizationId: ORG_A_ID,
+        organizationId: orgAId,
         permissions: new Set(SYSTEM_ROLE_PERMISSIONS.owner),
       },
       {
-        contentTypeId: ORG_A_ID,
+        contentTypeId: orgAId,
         slug: `bad-type-${Date.now()}`,
         document: { schemaVersion: 1, blocks: [] },
       }
@@ -340,18 +346,18 @@ describe.skipIf(!runIntegration)('PostgreSQL RLS & Least-Privilege Integrity Int
     const reviewerUserId = String(secondUserRows[0]?.id ?? seededUserId);
     const [mediaRow] = await ownerSql!`
       INSERT INTO media_assets (organization_id, storage_key, mime_type, size_bytes, uploaded_by)
-      VALUES (${ORG_A_ID}, ${`${ORG_A_ID}/${crypto.randomUUID()}`}, 'image/png', 16, ${seededUserId})
+      VALUES (${orgAId}, ${`${orgAId}/${crypto.randomUUID()}`}, 'image/png', 16, ${seededUserId})
       RETURNING id
     `;
     const mediaId = String(mediaRow!.id);
     const authorCtx = {
       userId: seededUserId,
-      organizationId: ORG_A_ID,
+      organizationId: orgAId,
       permissions: new Set(SYSTEM_ROLE_PERMISSIONS.owner),
     };
     const reviewerCtx = {
       userId: reviewerUserId,
-      organizationId: ORG_A_ID,
+      organizationId: orgAId,
       permissions: new Set(SYSTEM_ROLE_PERMISSIONS.owner),
     };
     let createdContentId = '';
@@ -369,7 +375,7 @@ describe.skipIf(!runIntegration)('PostgreSQL RLS & Least-Privilege Integrity Int
       createdContentId = created.data.id;
 
       // Not in published_content_media while draft
-      const beforePub = await withTenantContext(db, ORG_A_ID, (tx) =>
+      const beforePub = await withTenantContext(db, orgAId, (tx) =>
         tx
           .select()
           .from(publishedContentMedia)
@@ -381,7 +387,7 @@ describe.skipIf(!runIntegration)('PostgreSQL RLS & Least-Privilege Integrity Int
       expect((await workflowService.transition(reviewerCtx, createdContentId, 'approve')).ok).toBe(true);
       expect((await workflowService.transition(reviewerCtx, createdContentId, 'publish')).ok).toBe(true);
 
-      const afterPub = await withTenantContext(db, ORG_A_ID, (tx) =>
+      const afterPub = await withTenantContext(db, orgAId, (tx) =>
         tx
           .select()
           .from(publishedContentMedia)
@@ -391,7 +397,7 @@ describe.skipIf(!runIntegration)('PostgreSQL RLS & Least-Privilege Integrity Int
       expect(afterPub[0]?.mediaId).toBe(mediaId);
 
       expect((await workflowService.transition(reviewerCtx, createdContentId, 'unpublish')).ok).toBe(true);
-      const afterUnpub = await withTenantContext(db, ORG_A_ID, (tx) =>
+      const afterUnpub = await withTenantContext(db, orgAId, (tx) =>
         tx
           .select()
           .from(publishedContentMedia)
@@ -420,7 +426,7 @@ describe.skipIf(!runIntegration)('PostgreSQL RLS & Least-Privilege Integrity Int
           headers: {
             'content-type': 'application/json',
             origin: process.env.APP_ORIGIN ?? 'http://localhost:5173',
-            'x-organization-id': ORG_A_ID,
+            'x-organization-id': orgAId,
             cookie: `cms_session=${rawToken}`,
           },
           body: JSON.stringify({
