@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { db, sqlClient } from './index';
 import {
   apiKeys,
@@ -58,6 +58,7 @@ async function seed() {
   const passwordHash = await hashPassword('SecureCms@2026!');
   const roleNames = ['owner', 'admin', 'editor', 'author', 'viewer'] as const;
   let ownerId = '';
+  let authorId = '';
 
   for (const roleName of roleNames) {
     const email = `${roleName}@acme.local`;
@@ -74,6 +75,7 @@ async function seed() {
       }))!.id;
 
     if (roleName === 'owner') ownerId = userId;
+    if (roleName === 'author') authorId = userId;
 
     const [m] = await db
       .insert(organizationMembers)
@@ -250,6 +252,75 @@ async function seed() {
       metadataJson: { revisionId: rev?.id },
     });
   }
+
+  if (!authorId) {
+    throw new Error('Unable to resolve seeded author user.');
+  }
+
+  await db.transaction(async (tx) => {
+    const [existingFixture] = await tx
+      .select({ id: contents.id })
+      .from(contents)
+      .where(
+        and(
+          eq(contents.organizationId, orgId),
+          eq(contents.slug, 'author-locale-switch-fixture')
+        )
+      )
+      .limit(1);
+    if (existingFixture) return;
+
+    const [fixture] = await tx
+      .insert(contents)
+      .values({
+        organizationId: orgId,
+        contentTypeId,
+        slug: 'author-locale-switch-fixture',
+        status: 'draft',
+        createdBy: authorId,
+      })
+      .returning();
+    if (!fixture) {
+      throw new Error('Unable to create seeded author locale-switch fixture.');
+    }
+
+    const [revision] = await tx
+      .insert(contentRevisions)
+      .values({
+        organizationId: orgId,
+        contentId: fixture.id,
+        revisionNumber: 1,
+        documentJson: {
+          schemaVersion: 1,
+          blocks: [
+            {
+              id: 'author-locale-switch-heading',
+              type: 'heading',
+              data: { text: 'Author Locale Switch Fixture', level: 1 },
+            },
+          ],
+        },
+        createdBy: authorId,
+      })
+      .returning();
+    if (!revision) {
+      throw new Error('Unable to create seeded author locale-switch revision.');
+    }
+
+    await tx
+      .update(contents)
+      .set({ currentRevisionId: revision.id })
+      .where(eq(contents.id, fixture.id));
+
+    await tx.insert(contentLocalizations).values({
+      organizationId: orgId,
+      contentId: fixture.id,
+      locale: 'en-US',
+      title: 'Author Locale Switch Fixture',
+      slug: 'author-locale-switch-fixture',
+      status: 'draft',
+    });
+  });
 
   console.log('Seed completed.');
   console.log('Login email: owner@acme.local');

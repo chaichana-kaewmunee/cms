@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
+import { getSeededOrganizationId } from './helpers';
 
 const API_BASE = process.env.E2E_API_URL ?? 'http://localhost:3000';
-const SEEDED_ORG_ID = '5e1154b7-f78b-48b6-b5ff-f8b1387eddc2';
 
 test.describe('Security & Editorial Lifecycle Regression', () => {
   test('blocks unauthenticated access to protected API endpoints', async ({ request }) => {
@@ -52,13 +52,14 @@ test.describe('Security & Editorial Lifecycle Regression', () => {
       await expect(page.getByText(new RegExp(`Submit for review completed for "${slug}"`))).toBeVisible();
       await expect(authorRow.getByRole('button', { name: 'Approve' })).toHaveCount(0);
 
-      await page.getByRole('button', { name: 'Sign out' }).click();
+      await page.getByRole('button', { name: 'Sign out', exact: true }).click();
 
       // 3. Owner approves and publishes
       await page.getByLabel('Email address').fill('owner@acme.local');
       await page.getByLabel('Password').fill('SecureCms@2026!');
       await page.getByRole('button', { name: 'Sign in' }).click();
 
+      const seededOrgId = await getSeededOrganizationId(page);
       await page.getByRole('button', { name: 'Approval queue' }).click();
       const ownerRow = page.locator('tr', { hasText: slug });
       await ownerRow.getByRole('button', { name: 'Approve' }).click();
@@ -69,7 +70,7 @@ test.describe('Security & Editorial Lifecycle Regression', () => {
 
       // 4. Verify Public Content Delivery API returns published blocks + SEO metadata
       const pubV1 = await request.get(`${API_BASE}/api/v1/public/en-US/contents/${slug}`, {
-        headers: { 'x-organization-id': SEEDED_ORG_ID },
+        headers: { 'x-organization-id': seededOrgId },
       });
       expect(pubV1.status()).toBe(200);
       const pubV1Json = (await pubV1.json()) as {
@@ -92,7 +93,7 @@ test.describe('Security & Editorial Lifecycle Regression', () => {
       await expect(page.getByText(`Saved "${slug}" as revision 2.`)).toBeVisible();
 
       const pubDuringDraft = await request.get(`${API_BASE}/api/v1/public/en-US/contents/${slug}`, {
-        headers: { 'x-organization-id': SEEDED_ORG_ID },
+        headers: { 'x-organization-id': seededOrgId },
       });
       expect(pubDuringDraft.status()).toBe(200);
       const pubDuringDraftJson = (await pubDuringDraft.json()) as typeof pubV1Json;

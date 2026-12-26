@@ -1,4 +1,7 @@
 import { expect, test } from '@playwright/test';
+import { getSeededOrganizationId } from './helpers';
+
+const API_BASE = process.env.E2E_API_URL ?? 'http://localhost:3000';
 
 test.describe('Enterprise UX, Accessibility & Responsive Layout', () => {
   test('login page has accessible labels and zero horizontal overflow at 320px', async ({
@@ -61,6 +64,7 @@ test.describe('Enterprise UX, Accessibility & Responsive Layout', () => {
     await page.getByLabel('Password').fill('SecureCms@2026!');
     await page.getByRole('button', { name: 'Sign in' }).click();
 
+    const seededOrgId = await getSeededOrganizationId(page);
     await page.getByRole('button', { name: 'Appearance & UX' }).click();
     await expect(page.getByRole('heading', { name: 'Appearance & UX studio' })).toBeVisible();
 
@@ -81,7 +85,7 @@ test.describe('Enterprise UX, Accessibility & Responsive Layout', () => {
 
     // Verify public headless theme endpoint reflects saved tokens
     const pubRes = await request.get(
-      'http://localhost:3000/api/v1/public/theme?orgId=5e1154b7-f78b-48b6-b5ff-f8b1387eddc2'
+      `${API_BASE}/api/v1/public/theme?orgId=${encodeURIComponent(seededOrgId)}`
     );
     expect(pubRes.ok()).toBe(true);
     const pubJson = (await pubRes.json()) as { data: { accentColor: string; density: string } };
