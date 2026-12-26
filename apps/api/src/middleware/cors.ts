@@ -12,7 +12,7 @@ function getCorsHeaders(origin: string | null): Record<string, string> {
       Vary: 'Origin',
     };
   }
-  return {};
+  return { Vary: 'Origin' };
 }
 
 export const corsAllowlist = new Elysia({ name: 'cors-allowlist' })

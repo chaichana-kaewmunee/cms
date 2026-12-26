@@ -90,6 +90,8 @@ export const contentRoutes = new Elysia({ prefix: '/api/v1/contents' })
         limit: Number.isFinite(limit) ? limit : undefined,
         offset: Number.isFinite(offset) ? offset : undefined,
         cursor: query.cursor,
+        q: query.q,
+        status: query.status,
       });
       if (!res.ok) {
         set.status = mapErrorStatus(res.code);
@@ -107,15 +109,18 @@ export const contentRoutes = new Elysia({ prefix: '/api/v1/contents' })
           requestId,
           hasMore: res.meta?.hasMore ?? false,
           nextCursor: res.meta?.nextCursor ?? null,
+          counts: res.meta?.counts,
         },
       };
     },
     {
-      detail: { tags: ['Content'], summary: 'List contents for organization (supports keyset cursor)' },
+      detail: { tags: ['Content'], summary: 'List contents for organization (supports keyset cursor and filters)' },
       query: t.Object({
         limit: t.Optional(t.String()),
         offset: t.Optional(t.String()),
         cursor: t.Optional(t.String({ maxLength: 256 })),
+        q: t.Optional(t.String({ maxLength: 200 })),
+        status: t.Optional(t.String({ maxLength: 40 })),
       }),
     }
   )
@@ -216,11 +221,23 @@ export const contentRoutes = new Elysia({ prefix: '/api/v1/contents' })
           meta: { requestId },
         };
       }
+      const expectedRevisionNumber = parsedIfMatch.revision ?? body.expectedRevisionNumber;
+      if (expectedRevisionNumber === undefined) {
+        set.status = 428;
+        return {
+          success: false as const,
+          error: {
+            code: 'PRECONDITION_REQUIRED',
+            message: 'If-Match header or expectedRevisionNumber is required to prevent lost updates',
+          },
+          meta: { requestId },
+        };
+      }
       const res = await contentService.update(ctx, {
         contentId: params.id,
         slug: body.slug,
         document: body.document,
-        expectedRevisionNumber: parsedIfMatch.revision ?? body.expectedRevisionNumber,
+        expectedRevisionNumber,
         locale: body.locale,
         title: body.title,
         metaTitle: body.metaTitle,

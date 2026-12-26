@@ -7,6 +7,7 @@ import {
   contentRevisions,
   contents,
   locales,
+  publishedContentMedia,
   seoMetadata,
 } from '../../db/schema';
 import type { AuthContext } from '../rbac/policy';
@@ -16,6 +17,19 @@ import {
   type WorkflowStatus,
 } from './state-machine';
 import { invalidatePublicTenantCache } from '../seo/cache';
+
+function collectMediaIdsFromDoc(doc: unknown, out: Set<string>): void {
+  if (!doc || typeof doc !== 'object') return;
+  const blocks = (doc as { blocks?: unknown }).blocks;
+  if (!Array.isArray(blocks)) return;
+  for (const block of blocks) {
+    if (!block || typeof block !== 'object') continue;
+    const b = block as { type?: unknown; data?: { mediaId?: unknown } };
+    if (b.type === 'image' && typeof b.data?.mediaId === 'string') {
+      out.add(b.data.mediaId);
+    }
+  }
+}
 
 export type WorkflowServiceResult =
   | { ok: true; data: { id: string; status: WorkflowStatus } }
@@ -201,6 +215,35 @@ export class WorkflowService {
               status: 'published',
             });
           }
+
+          // Rebuild O(log n) published_content_media index rows for this content item
+          await tx
+            .delete(publishedContentMedia)
+            .where(
+              and(
+                eq(publishedContentMedia.organizationId, ctx.organizationId),
+                eq(publishedContentMedia.contentId, content.id)
+              )
+            );
+          const referencedMediaIds = new Set<string>();
+          if (currentRev) {
+            collectMediaIdsFromDoc(currentRev.documentJson, referencedMediaIds);
+            for (const snap of Object.values(localeSnapshots)) {
+              collectMediaIdsFromDoc(snap.document, referencedMediaIds);
+            }
+          }
+          if (referencedMediaIds.size > 0) {
+            await tx
+              .insert(publishedContentMedia)
+              .values(
+                [...referencedMediaIds].map((mediaId) => ({
+                  organizationId: ctx.organizationId,
+                  contentId: content.id,
+                  mediaId,
+                }))
+              )
+              .onConflictDoNothing();
+          }
         } else if (isUnpublishing) {
           await tx
             .update(contentLocalizations)
@@ -209,6 +252,14 @@ export class WorkflowService {
               and(
                 eq(contentLocalizations.organizationId, ctx.organizationId),
                 eq(contentLocalizations.contentId, content.id)
+              )
+            );
+          await tx
+            .delete(publishedContentMedia)
+            .where(
+              and(
+                eq(publishedContentMedia.organizationId, ctx.organizationId),
+                eq(publishedContentMedia.contentId, content.id)
               )
             );
         }

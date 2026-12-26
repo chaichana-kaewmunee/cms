@@ -2,7 +2,8 @@ import { Elysia, t } from 'elysia';
 import { eq, and, isNull } from 'drizzle-orm';
 import { db } from '../../db';
 import { users, sessions } from '../../db/schema';
-import { generateSessionToken, hashSessionToken, verifyPassword } from '../../security/crypto';
+import { generateSessionToken, hashPassword, hashSessionToken, verifyPassword } from '../../security/crypto';
+import { getSharedRedisClient } from '../../redis/client';
 import { isSecureTransportMode } from '../../security/config';
 import {
   InMemoryRateLimiter,
@@ -19,13 +20,15 @@ import {
 } from '../../middleware/auth';
 
 const inMemoryLimiter = new InMemoryRateLimiter();
-const redisClient = process.env.REDIS_URL ? new Bun.RedisClient(process.env.REDIS_URL) : null;
+const redisClient = getSharedRedisClient();
 const redisLimiter = redisClient
   ? new RedisRateLimiter({
       eval: (script, numkeys, ...args) =>
         redisClient.send('EVAL', [script, String(numkeys), ...args.map(String)]),
     })
   : null;
+
+const dummyHashPromise = hashPassword('dummy-timing-equalization-password-never-valid');
 
 const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 7; // 7 days
 
@@ -58,6 +61,7 @@ export const authRoutes = new Elysia({ prefix: '/api/v1/auth' })
         .limit(1);
 
       if (!user || user.status !== 'active') {
+        await verifyPassword(body.password, await dummyHashPromise);
         set.status = 401;
         return {
           success: false as const,

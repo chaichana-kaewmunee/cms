@@ -48,6 +48,8 @@ jobs:
       - run: bun install --frozen-lockfile
       - name: Typecheck monorepo
         run: bun run typecheck
+      - name: Verify Drizzle migration snapshots
+        run: bun --cwd apps/api node_modules/drizzle-kit/bin.cjs check
       - name: Provision cms_app, apply versioned migrations, verify RLS, and seed database
         env:
           OWNER_DATABASE_URL: postgres://cms_owner:cms_owner_password@localhost:5433/secure_cms
@@ -100,3 +102,4 @@ jobs:
           scan-type: fs
           scan-ref: .
           severity: CRITICAL,HIGH
+          exit-code: '1'

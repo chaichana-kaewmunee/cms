@@ -2,6 +2,7 @@ import { extname, join, resolve, sep } from 'node:path';
 import { Elysia, t } from 'elysia';
 import { openapi } from '@elysia/openapi';
 import { sqlClient } from './db';
+import { closeSharedRedisClient } from './redis/client';
 import { checkReadiness } from './health/readiness';
 import { isProductionMode } from './security/config';
 import { securityHeaders } from './middleware/security-headers';
@@ -209,6 +210,7 @@ if (import.meta.main) {
     try {
       await app.stop();
       await sqlClient.end({ timeout: 5 });
+      await closeSharedRedisClient();
     } finally {
       process.exit(0);
     }

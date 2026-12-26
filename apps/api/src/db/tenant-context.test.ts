@@ -19,9 +19,11 @@ describe('Tenant Context (Fail-Closed)', () => {
 
   test('executes set_config(..., true) inside transaction for valid UUID', async () => {
     let executed = false;
+    let capturedQuery: unknown = null;
     const fakeTx = {
-      execute: async () => {
+      execute: async (query: unknown) => {
         executed = true;
+        capturedQuery = query;
         return [];
       },
     };
@@ -29,13 +31,14 @@ describe('Tenant Context (Fail-Closed)', () => {
       transaction: async (cb: (tx: typeof fakeTx) => Promise<string>) => cb(fakeTx),
     } as unknown as Database;
 
-    const result = await withTenantContext(
-      fakeDb,
-      '550e8400-e29b-41d4-a716-446655440000',
-      async () => 'isolated'
-    );
+    const tenantId = '550e8400-e29b-41d4-a716-446655440000';
+    const result = await withTenantContext(fakeDb, tenantId, async () => 'isolated');
 
     expect(executed).toBe(true);
     expect(result).toBe('isolated');
+    const serialized = JSON.stringify(capturedQuery);
+    expect(serialized).toContain('set_config');
+    expect(serialized).toContain('app.organization_id');
+    expect(serialized).toContain(tenantId);
   });
 });

@@ -129,6 +129,7 @@ export const memberRoles = pgTable(
   },
   (t) => [
     primaryKey({ columns: [t.organizationMemberId, t.roleId] }),
+    index('idx_member_roles_org_member').on(t.organizationId, t.organizationMemberId),
     foreignKey({
       columns: [t.organizationMemberId, t.organizationId],
       foreignColumns: [organizationMembers.id, organizationMembers.organizationId],
@@ -153,6 +154,7 @@ export const rolePermissions = pgTable(
   },
   (t) => [
     primaryKey({ columns: [t.roleId, t.permissionId] }),
+    index('idx_role_permissions_org_role').on(t.organizationId, t.roleId),
     foreignKey({
       columns: [t.roleId, t.organizationId],
       foreignColumns: [roles.id, roles.organizationId],
@@ -201,6 +203,9 @@ export const contents = pgTable(
     uniqueIndex('uq_contents_org_slug').on(t.organizationId, t.slug),
     unique('uq_contents_id_org').on(t.id, t.organizationId),
     index('idx_contents_org_updated').on(t.organizationId, t.updatedAt),
+    index('idx_contents_org_published')
+      .on(t.organizationId, t.publishedRevisionId)
+      .where(sql`${t.publishedRevisionId} IS NOT NULL`),
     check(
       'chk_contents_status',
       sql`${t.status} IN ('draft', 'in_review', 'changes_requested', 'approved', 'published')`
@@ -248,6 +253,8 @@ export const contentRevisions = pgTable(
   },
   (t) => [
     unique('uq_revisions_org_content_num').on(t.organizationId, t.contentId, t.revisionNumber),
+    unique('uq_revisions_id_content_org').on(t.id, t.contentId, t.organizationId),
+    index('idx_revisions_document_gin').using('gin', sql`${t.documentJson} jsonb_path_ops`),
     foreignKey({
       columns: [t.contentId, t.organizationId],
       foreignColumns: [contents.id, contents.organizationId],
@@ -277,20 +284,24 @@ export const auditLogs = pgTable(
 
 
 // 5. API Keys
-export const apiKeys = pgTable('api_keys', {
-  id: uuid('id').defaultRandom().primaryKey(),
-  organizationId: uuid('organization_id')
-    .notNull()
-    .references(() => organizations.id, { onDelete: 'cascade' }),
-  name: text('name').notNull(),
-  keyPrefix: text('key_prefix').notNull(),
-  keyHash: text('key_hash').notNull().unique(),
-  scopesJson: jsonb('scopes_json').$type<string[]>().notNull(),
-  expiresAt: timestamp('expires_at', { withTimezone: true }),
-  lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
-  revokedAt: timestamp('revoked_at', { withTimezone: true }),
-  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
-});
+export const apiKeys = pgTable(
+  'api_keys',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    organizationId: uuid('organization_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    keyPrefix: text('key_prefix').notNull(),
+    keyHash: text('key_hash').notNull().unique(),
+    scopesJson: jsonb('scopes_json').$type<string[]>().notNull(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }),
+    lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
+    revokedAt: timestamp('revoked_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [index('idx_api_keys_org_created').on(t.organizationId, t.createdAt.desc())]
+);
 
 
 // 6. i18n & SEO
@@ -304,7 +315,12 @@ export const locales = pgTable(
     localeCode: text('locale_code').notNull(),
     isDefault: boolean('is_default').notNull().default(false),
   },
-  (t) => [unique('uq_locales_org_code').on(t.organizationId, t.localeCode)]
+  (t) => [
+    unique('uq_locales_org_code').on(t.organizationId, t.localeCode),
+    uniqueIndex('uq_locales_org_default')
+      .on(t.organizationId)
+      .where(sql`${t.isDefault} = true`),
+  ]
 );
 
 export const contentLocalizations = pgTable(
@@ -322,6 +338,9 @@ export const contentLocalizations = pgTable(
   (t) => [
     unique('uq_localizations_org_locale_slug').on(t.organizationId, t.locale, t.slug),
     unique('uq_localizations_org_content_locale').on(t.organizationId, t.contentId, t.locale),
+    index('idx_localizations_org_published')
+      .on(t.organizationId, t.locale, t.slug)
+      .where(sql`${t.status} = 'published'`),
     check('chk_localizations_status', sql`${t.status} IN ('draft', 'published')`),
     foreignKey({
       columns: [t.contentId, t.organizationId],
@@ -368,46 +387,92 @@ export const seoMetadata = pgTable(
 );
 
 // 7. Media Assets
-export const mediaAssets = pgTable('media_assets', {
-  id: uuid('id').defaultRandom().primaryKey(),
-  organizationId: uuid('organization_id')
-    .notNull()
-    .references(() => organizations.id, { onDelete: 'cascade' }),
-  storageKey: text('storage_key').notNull().unique(),
-  mimeType: text('mime_type').notNull(),
-  sizeBytes: integer('size_bytes').notNull(),
-  uploadedBy: uuid('uploaded_by')
-    .notNull()
-    .references(() => users.id),
-  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
-});
+export const mediaAssets = pgTable(
+  'media_assets',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    organizationId: uuid('organization_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    storageKey: text('storage_key').notNull().unique(),
+    mimeType: text('mime_type').notNull(),
+    sizeBytes: integer('size_bytes').notNull(),
+    uploadedBy: uuid('uploaded_by')
+      .notNull()
+      .references(() => users.id),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    unique('uq_media_assets_id_org').on(t.id, t.organizationId),
+    index('idx_media_assets_org_created').on(t.organizationId, t.createdAt.desc()),
+  ]
+);
+
+export const publishedContentMedia = pgTable(
+  'published_content_media',
+  {
+    organizationId: uuid('organization_id').notNull(),
+    contentId: uuid('content_id').notNull(),
+    mediaId: uuid('media_id').notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.organizationId, t.contentId, t.mediaId] }),
+    index('idx_pub_content_media_org_media').on(t.organizationId, t.mediaId),
+    foreignKey({
+      columns: [t.contentId, t.organizationId],
+      foreignColumns: [contents.id, contents.organizationId],
+      name: 'fk_pub_content_media_content_org',
+    }).onDelete('cascade'),
+    foreignKey({
+      columns: [t.mediaId, t.organizationId],
+      foreignColumns: [mediaAssets.id, mediaAssets.organizationId],
+      name: 'fk_pub_content_media_asset_org',
+    }).onDelete('cascade'),
+  ]
+);
 
 // 8. Webhooks (Transactional Outbox)
-export const webhookEndpoints = pgTable('webhook_endpoints', {
-  id: uuid('id').defaultRandom().primaryKey(),
-  organizationId: uuid('organization_id')
-    .notNull()
-    .references(() => organizations.id, { onDelete: 'cascade' }),
-  url: text('url').notNull(),
-  eventsJson: jsonb('events_json').$type<string[]>().notNull(),
-  isActive: boolean('is_active').notNull().default(true),
-  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
-});
+export const webhookEndpoints = pgTable(
+  'webhook_endpoints',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    organizationId: uuid('organization_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    url: text('url').notNull(),
+    eventsJson: jsonb('events_json').$type<string[]>().notNull(),
+    isActive: boolean('is_active').notNull().default(true),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [unique('uq_webhook_endpoints_id_org').on(t.id, t.organizationId)]
+);
 
-export const webhookDeliveries = pgTable('webhook_deliveries', {
-  id: uuid('id').defaultRandom().primaryKey(),
-  organizationId: uuid('organization_id')
-    .notNull()
-    .references(() => organizations.id, { onDelete: 'cascade' }),
-  endpointId: uuid('endpoint_id')
-    .notNull()
-    .references(() => webhookEndpoints.id, { onDelete: 'cascade' }),
-  eventType: text('event_type').notNull(),
-  payloadJson: jsonb('payload_json').notNull(),
-  status: text('status').notNull().default('pending'),
-  attempts: integer('attempts').notNull().default(0),
-  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
-});
+export const webhookDeliveries = pgTable(
+  'webhook_deliveries',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    organizationId: uuid('organization_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    endpointId: uuid('endpoint_id').notNull(),
+    eventType: text('event_type').notNull(),
+    payloadJson: jsonb('payload_json').notNull(),
+    status: text('status').notNull().default('pending'),
+    attempts: integer('attempts').notNull().default(0),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    check(
+      'chk_webhook_deliveries_status',
+      sql`${t.status} IN ('pending', 'delivered', 'failed')`
+    ),
+    foreignKey({
+      columns: [t.endpointId, t.organizationId],
+      foreignColumns: [webhookEndpoints.id, webhookEndpoints.organizationId],
+      name: 'fk_webhook_deliveries_endpoint_org',
+    }).onDelete('cascade'),
+  ]
+);
 
 // 9. Organization UX/UI Customization Settings
 export const organizationUiSettings = pgTable('organization_ui_settings', {

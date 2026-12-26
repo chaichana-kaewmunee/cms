@@ -1,5 +1,5 @@
 import { Elysia, t } from 'elysia';
-import { and, desc, eq, lt, or } from 'drizzle-orm';
+import { and, desc, eq, ilike, lt, or, type SQL } from 'drizzle-orm';
 import { db } from '../../db';
 import { auditLogs, users } from '../../db/schema';
 import { withTenantContext } from '../../db/tenant-context';
@@ -44,20 +44,33 @@ export const auditRoutes = new Elysia({ prefix: '/api/v1/audit-logs' }).get(
     }
     const parsedOffset = query.offset ? Number(query.offset) : 0;
     const offset = decoded ? 0 : Math.max(Number.isFinite(parsedOffset) ? parsedOffset : 0, 0);
+    const trimmedQ = query.q?.trim();
 
     const rows = await withTenantContext(db, ctx.organizationId, (tx) => {
-      const baseWhere = decoded
-        ? and(
-            eq(auditLogs.organizationId, ctx.organizationId),
-            or(
-              lt(auditLogs.createdAt, new Date(decoded.timestamp)),
-              and(
-                eq(auditLogs.createdAt, new Date(decoded.timestamp)),
-                lt(auditLogs.id, decoded.id)
-              )
+      const conditions: SQL[] = [eq(auditLogs.organizationId, ctx.organizationId)];
+      if (trimmedQ) {
+        const escaped = trimmedQ.replace(/[%_\\]/g, '\\$&');
+        const pattern = `%${escaped}%`;
+        conditions.push(
+          or(
+            ilike(auditLogs.action, pattern),
+            ilike(auditLogs.resourceType, pattern),
+            ilike(auditLogs.resourceId, pattern),
+            ilike(users.email, pattern)
+          )!
+        );
+      }
+      if (decoded) {
+        conditions.push(
+          or(
+            lt(auditLogs.createdAt, new Date(decoded.timestamp)),
+            and(
+              eq(auditLogs.createdAt, new Date(decoded.timestamp)),
+              lt(auditLogs.id, decoded.id)
             )
-          )
-        : eq(auditLogs.organizationId, ctx.organizationId);
+          )!
+        );
+      }
 
       return tx
         .select({
@@ -73,7 +86,7 @@ export const auditRoutes = new Elysia({ prefix: '/api/v1/audit-logs' }).get(
         })
         .from(auditLogs)
         .leftJoin(users, eq(auditLogs.actorId, users.id))
-        .where(baseWhere)
+        .where(and(...conditions))
         .orderBy(desc(auditLogs.createdAt), desc(auditLogs.id))
         .limit(limit + 1)
         .offset(offset);
@@ -96,6 +109,7 @@ export const auditRoutes = new Elysia({ prefix: '/api/v1/audit-logs' }).get(
       limit: t.Optional(t.String()),
       offset: t.Optional(t.String()),
       cursor: t.Optional(t.String({ maxLength: 256 })),
+      q: t.Optional(t.String({ maxLength: 200 })),
     }),
   }
 );

@@ -7,11 +7,14 @@ interface WorkflowPageProps {
   orgId: string;
   currentUserId?: string;
   contents: ContentSummary[];
+  page: number;
+  hasMore: boolean;
   loading: boolean;
   canSubmitAny: boolean;
   canSubmitOwn: boolean;
   canReview: boolean;
   canPublish: boolean;
+  onPageChange: (nextPage: number) => void;
   onRefresh: () => Promise<void>;
   onNotify: (notice: NoticeMessage) => void;
 }
@@ -28,11 +31,14 @@ export function WorkflowPage({
   orgId,
   currentUserId,
   contents,
+  page,
+  hasMore,
   loading,
   canSubmitAny,
   canSubmitOwn,
   canReview,
   canPublish,
+  onPageChange,
   onRefresh,
   onNotify,
 }: WorkflowPageProps) {
@@ -243,6 +249,33 @@ export function WorkflowPage({
                 })}
               </tbody>
             </table>
+          </div>
+        )}
+
+        {(page > 0 || hasMore) && (
+          <div
+            className="cms-toolbar"
+            style={{ borderTop: '1px solid var(--border-subtle)', borderBottom: 'none' }}
+          >
+            <span className="cms-hint">Page {page + 1}</span>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button
+                type="button"
+                className="cms-btn cms-btn-sm"
+                disabled={loading || page === 0}
+                onClick={() => onPageChange(page - 1)}
+              >
+                Previous
+              </button>
+              <button
+                type="button"
+                className="cms-btn cms-btn-sm"
+                disabled={loading || !hasMore}
+                onClick={() => onPageChange(page + 1)}
+              >
+                Next
+              </button>
+            </div>
           </div>
         )}
       </div>

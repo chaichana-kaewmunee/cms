@@ -48,5 +48,14 @@ psql "$OWNER_DATABASE_URL" -v ON_ERROR_STOP=1 -f apps/api/src/db/verify-security
 ```
 Verify row counts and RLS policies (`SELECT c.relname, c.relrowsecurity, c.relforcerowsecurity FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relkind = 'r';`) after every restore drill. Run a documented restore drill at least monthly.
 
+### Expired Sessions Cleanup
+`cms_app` has `REVOKE DELETE ON sessions`. Schedule the batch cleanup script using the owner DSN (`OWNER_DATABASE_URL`) via cron/systemd timer (e.g. daily `0 3 * * *`):
+```bash
+OWNER_DATABASE_URL='postgres://cms_owner:<secret>@db:5432/secure_cms' bun run apps/api/src/db/cleanup-sessions.ts
+```
+
 ### Observability
-API errors emit structured single-line JSON (`timestamp`, `level`, `requestId`, `code`, `method`, `path`) to stdout; ship stdout to a log aggregator with alerts on `level=error` spikes, `/api/v1/health` readiness failures (503), and backup job failures.
+API errors emit structured single-line JSON (`timestamp`, `level`, `requestId`, `code`, `method`, `path`) to `stderr` (`console.error`); ship container `stdout` and `stderr` to a log aggregator with alerts on `level=error` spikes, `/api/v1/health` readiness failures (503), and backup/cleanup job failures.
+
+### Public Read Cache (Redis)
+When `REDIS_URL` is configured, `/api/v1/public/*` responses (content, sitemap, theme) are cached per tenant using versioned keys (`cms:pub:<orgId>:*`) with O(1) atomic version-bump invalidation on publish, unpublish, delete, and theme updates.

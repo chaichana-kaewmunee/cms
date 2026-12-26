@@ -1,11 +1,12 @@
-import { useMemo, useState } from 'react';
 import type { AuditLogRow } from '../services/api';
 
 interface AuditPageProps {
   logs: AuditLogRow[];
+  query: string;
   page: number;
-  pageSize: number;
+  hasMore: boolean;
   loading: boolean;
+  onQueryChange: (q: string) => void;
   onPageChange: (nextPage: number) => void;
   onRefresh: () => Promise<void>;
 }
@@ -42,25 +43,16 @@ function summarizeMetadata(meta?: Record<string, unknown>): string {
 
 export function AuditPage({
   logs,
+  query,
   page,
-  pageSize,
+  hasMore,
   loading,
+  onQueryChange,
   onPageChange,
   onRefresh,
 }: AuditPageProps) {
-  const [query, setQuery] = useState('');
-
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return logs;
-    return logs.filter(
-      (l) =>
-        l.action.toLowerCase().includes(q) ||
-        l.resourceType.toLowerCase().includes(q) ||
-        l.resourceId.toLowerCase().includes(q) ||
-        (l.actorEmail ?? '').toLowerCase().includes(q)
-    );
-  }, [logs, query]);
+  const filtered = logs;
+  const hasActiveFilter = query.trim().length > 0;
 
   return (
     <>
@@ -95,8 +87,8 @@ export function AuditPage({
               type="search"
               className="cms-input"
               value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Filter by action or resource ID..."
+              onChange={(e) => onQueryChange(e.target.value)}
+              placeholder="Filter by action, actor, or resource ID..."
             />
           </div>
           <span className="cms-hint">Showing {filtered.length} events</span>
@@ -110,7 +102,7 @@ export function AuditPage({
           <div className="cms-empty-state">
             <p className="cms-empty-title">No audit events found</p>
             <p className="cms-empty-desc">
-              {logs.length === 0
+              {!hasActiveFilter
                 ? 'Security and workflow actions will appear here automatically.'
                 : 'No events match your current filter.'}
             </p>
@@ -151,7 +143,7 @@ export function AuditPage({
           </div>
         )}
 
-        {(page > 0 || logs.length >= pageSize) && (
+        {(page > 0 || hasMore) && (
           <div
             className="cms-toolbar"
             style={{ borderTop: '1px solid var(--border-subtle)', borderBottom: 'none' }}
@@ -169,7 +161,7 @@ export function AuditPage({
               <button
                 type="button"
                 className="cms-btn cms-btn-sm"
-                disabled={loading || logs.length < pageSize}
+                disabled={loading || !hasMore}
                 onClick={() => onPageChange(page + 1)}
               >
                 Next

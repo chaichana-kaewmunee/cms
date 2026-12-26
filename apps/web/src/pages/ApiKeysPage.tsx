@@ -32,6 +32,7 @@ export function ApiKeysPage({
   const [name, setName] = useState('');
   const [readScope, setReadScope] = useState(true);
   const [writeScope, setWriteScope] = useState(false);
+  const [expiresInDays, setExpiresInDays] = useState<string>('90');
   const [creating, setCreating] = useState(false);
   const [createdSecret, setCreatedSecret] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
@@ -58,7 +59,13 @@ export function ApiKeysPage({
     }
 
     setCreating(true);
-    const res = await cmsApi.createApiKey(orgId, trimmed, scopes);
+    const expiryNum = expiresInDays ? Number(expiresInDays) : undefined;
+    const res = await cmsApi.createApiKey(
+      orgId,
+      trimmed,
+      scopes,
+      Number.isFinite(expiryNum) ? expiryNum : undefined
+    );
     setCreating(false);
 
     if (!res.ok) {
@@ -158,6 +165,23 @@ export function ApiKeysPage({
           />
         </div>
 
+        <div className="cms-field" style={{ maxWidth: 260 }}>
+          <label htmlFor="new-api-key-expiry" className="cms-label">
+            Expiration
+          </label>
+          <select
+            id="new-api-key-expiry"
+            className="cms-select"
+            value={expiresInDays}
+            onChange={(e) => setExpiresInDays(e.target.value)}
+          >
+            <option value="30">30 days</option>
+            <option value="90">90 days (Recommended)</option>
+            <option value="365">1 year</option>
+            <option value="">No expiration</option>
+          </select>
+        </div>
+
         <fieldset style={{ border: 'none', margin: 0, padding: 0 }}>
           <legend className="cms-label" style={{ marginBottom: 6 }}>
             Allowed scopes
@@ -215,6 +239,8 @@ export function ApiKeysPage({
                   <th scope="col">Key prefix</th>
                   <th scope="col">Scopes</th>
                   <th scope="col">Status</th>
+                  <th scope="col">Last used</th>
+                  <th scope="col">Expires</th>
                   <th scope="col">Created</th>
                   <th scope="col" style={{ textAlign: 'right' }}>
                     Action
@@ -239,6 +265,12 @@ export function ApiKeysPage({
                     </td>
                     <td>
                       <StatusBadge status={key.revokedAt ? 'revoked' : 'active'} />
+                    </td>
+                    <td style={{ color: 'var(--ink-muted)', whiteSpace: 'nowrap' }}>
+                      {key.lastUsedAt ? formatDate(key.lastUsedAt) : 'Never'}
+                    </td>
+                    <td style={{ color: 'var(--ink-muted)', whiteSpace: 'nowrap' }}>
+                      {key.expiresAt ? formatDate(key.expiresAt) : 'Never'}
                     </td>
                     <td style={{ color: 'var(--ink-muted)', whiteSpace: 'nowrap' }}>
                       {formatDate(key.createdAt)}

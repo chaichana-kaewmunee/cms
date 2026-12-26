@@ -1,9 +1,12 @@
 import { describe, expect, test } from 'bun:test';
 import {
   buildContentCacheKey,
+  buildThemeCacheKey,
   getCachedJson,
   invalidatePublicTenantCache,
+  invalidatePublicThemeCache,
   setCachedJson,
+  shouldTouchApiKey,
   type CacheStore,
 } from './cache';
 
@@ -54,5 +57,26 @@ describe('Tenant-Scoped Public Read Cache', () => {
     expect(await getCachedJson('org', 'key', broken)).toBeNull();
     await expect(setCachedJson('org', 'key', { ok: true }, 60, broken)).resolves.toBeUndefined();
     await expect(invalidatePublicTenantCache('org', broken)).resolves.toBeUndefined();
+  });
+
+  test('BUG-02: invalidatePublicThemeCache bumps version atomically instead of DEL', async () => {
+    const store = createMemoryStore();
+    const orgId = '5e1154b7-f78b-48b6-b5ff-f8b1387eddc2';
+    const themeKey = buildThemeCacheKey(orgId);
+
+    await setCachedJson(orgId, themeKey, { brandName: 'v1' }, 300, store);
+    expect(await getCachedJson<{ brandName: string }>(orgId, themeKey, store)).toEqual({
+      brandName: 'v1',
+    });
+
+    await invalidatePublicThemeCache(orgId, store);
+    expect(await getCachedJson(orgId, themeKey, store)).toBeNull();
+  });
+
+  test('SEC-04: shouldTouchApiKey throttles repeated touches within TTL window', async () => {
+    const store = createMemoryStore();
+    expect(await shouldTouchApiKey('key-1', 60, store)).toBe(true);
+    expect(await shouldTouchApiKey('key-1', 60, store)).toBe(false);
+    expect(await shouldTouchApiKey('key-2', 60, store)).toBe(true);
   });
 });

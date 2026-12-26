@@ -1,5 +1,6 @@
 import { isIP } from 'node:net';
 import { Elysia } from 'elysia';
+import { getSharedRedisClient } from '../redis/client';
 
 export interface RateLimitRule {
   maxRequests: number;
@@ -202,7 +203,7 @@ export function resolveClientIp(
 }
 
 const routeLimiter = new InMemoryRateLimiter();
-const routeRedisClient = process.env.REDIS_URL ? new Bun.RedisClient(process.env.REDIS_URL) : null;
+const routeRedisClient = getSharedRedisClient();
 const routeRedisLimiter = routeRedisClient
   ? new RedisRateLimiter({
       eval: (script, numkeys, ...args) =>

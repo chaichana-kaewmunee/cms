@@ -22,6 +22,7 @@ import {
   DEFAULT_ORG_ID,
   type ApiKeySummary,
   type AuditLogRow,
+  type ContentStatusCounts,
   type ContentSummary,
 } from './services/api';
 
@@ -62,8 +63,20 @@ export function App() {
   const [contents, setContents] = useState<ContentSummary[]>([]);
   const [contentTypeId, setContentTypeId] = useState<string | null>(null);
   const [contentPage, setContentPage] = useState(0);
+  const [contentCursors, setContentCursors] = useState<Array<string | undefined>>([undefined]);
+  const [contentHasMore, setContentHasMore] = useState(false);
+  const [contentNextCursor, setContentNextCursor] = useState<string | null>(null);
+  const [contentCounts, setContentCounts] = useState<ContentStatusCounts | null>(null);
+  const [contentSearch, setContentSearch] = useState('');
+  const [contentStatusFilter, setContentStatusFilter] = useState('all');
+
   const [logs, setLogs] = useState<AuditLogRow[]>([]);
   const [auditPage, setAuditPage] = useState(0);
+  const [auditCursors, setAuditCursors] = useState<Array<string | undefined>>([undefined]);
+  const [auditHasMore, setAuditHasMore] = useState(false);
+  const [auditNextCursor, setAuditNextCursor] = useState<string | null>(null);
+  const [auditQuery, setAuditQuery] = useState('');
+
   const [apiKeysList, setApiKeysList] = useState<ApiKeySummary[]>([]);
 
   const CONTENT_PAGE_SIZE = 25;
@@ -141,35 +154,91 @@ export function App() {
 
   const loadContents = useCallback(async () => {
     setLoadingData(true);
+    const activeCursor = contentCursors[contentPage];
     const [typesRes, contentsRes] = await Promise.all([
       cmsApi.listContentTypes(orgId),
       cmsApi.listContents(orgId, {
         limit: CONTENT_PAGE_SIZE,
-        offset: contentPage * CONTENT_PAGE_SIZE,
+        cursor: activeCursor,
+        q: contentSearch,
+        status: contentStatusFilter,
       }),
     ]);
     setLoadingData(false);
     setContentTypeId(typesRes.ok && typesRes.data[0] ? typesRes.data[0].id : null);
     if (contentsRes.ok) {
       setContents(contentsRes.data);
+      setContentHasMore(Boolean(contentsRes.meta?.hasMore));
+      setContentNextCursor(contentsRes.meta?.nextCursor ?? null);
+      if (contentsRes.meta?.counts) setContentCounts(contentsRes.meta.counts);
     } else {
       setNotice({ type: 'error', text: contentsRes.error });
     }
-  }, [orgId, contentPage]);
+  }, [orgId, contentPage, contentCursors, contentSearch, contentStatusFilter]);
+
+  const handleContentPageChange = useCallback(
+    (nextPage: number) => {
+      if (nextPage > contentPage && contentNextCursor) {
+        setContentCursors((prev) => {
+          const copy = [...prev];
+          copy[nextPage] = contentNextCursor;
+          return copy;
+        });
+      }
+      setContentPage(Math.max(0, nextPage));
+    },
+    [contentPage, contentNextCursor]
+  );
+
+  const handleContentSearchChange = useCallback((q: string) => {
+    setContentSearch(q);
+    setContentPage(0);
+    setContentCursors([undefined]);
+  }, []);
+
+  const handleContentStatusChange = useCallback((status: string) => {
+    setContentStatusFilter(status);
+    setContentPage(0);
+    setContentCursors([undefined]);
+  }, []);
 
   const loadAuditLogs = useCallback(async () => {
     setLoadingData(true);
+    const activeCursor = auditCursors[auditPage];
     const res = await cmsApi.listAuditLogs(orgId, {
       limit: AUDIT_PAGE_SIZE,
-      offset: auditPage * AUDIT_PAGE_SIZE,
+      cursor: activeCursor,
+      q: auditQuery,
     });
     setLoadingData(false);
     if (res.ok) {
       setLogs(res.data);
+      setAuditHasMore(Boolean(res.meta?.hasMore));
+      setAuditNextCursor(res.meta?.nextCursor ?? null);
     } else {
       setNotice({ type: 'error', text: res.error });
     }
-  }, [orgId, auditPage]);
+  }, [orgId, auditPage, auditCursors, auditQuery]);
+
+  const handleAuditPageChange = useCallback(
+    (nextPage: number) => {
+      if (nextPage > auditPage && auditNextCursor) {
+        setAuditCursors((prev) => {
+          const copy = [...prev];
+          copy[nextPage] = auditNextCursor;
+          return copy;
+        });
+      }
+      setAuditPage(Math.max(0, nextPage));
+    },
+    [auditPage, auditNextCursor]
+  );
+
+  const handleAuditQueryChange = useCallback((q: string) => {
+    setAuditQuery(q);
+    setAuditPage(0);
+    setAuditCursors([undefined]);
+  }, []);
 
   const loadApiKeys = useCallback(async () => {
     setLoadingData(true);
@@ -282,7 +351,17 @@ export function App() {
               onChange={(e) => {
                 setOrgId(e.target.value);
                 setContentPage(0);
+                setContentCursors([undefined]);
+                setContentHasMore(false);
+                setContentNextCursor(null);
+                setContentCounts(null);
+                setContentSearch('');
+                setContentStatusFilter('all');
                 setAuditPage(0);
+                setAuditCursors([undefined]);
+                setAuditHasMore(false);
+                setAuditNextCursor(null);
+                setAuditQuery('');
                 setContentTypeId(null);
                 setContents([]);
                 setLogs([]);
@@ -435,8 +514,11 @@ export function App() {
                 currentUserId={auth.user?.userId}
                 contentTypeId={contentTypeId}
                 contents={contents}
+                counts={contentCounts}
+                search={contentSearch}
+                statusFilter={contentStatusFilter}
                 page={contentPage}
-                pageSize={CONTENT_PAGE_SIZE}
+                hasMore={contentHasMore}
                 loading={loadingData}
                 canCreateContent={canCreateContent}
                 canUpdateAny={canUpdateAny}
@@ -444,7 +526,9 @@ export function App() {
                 canDeleteAny={canDeleteAny}
                 canDeleteOwn={canDeleteOwn}
                 showStats={effectiveTheme.showContentStats}
-                onPageChange={setContentPage}
+                onSearchChange={handleContentSearchChange}
+                onStatusFilterChange={handleContentStatusChange}
+                onPageChange={handleContentPageChange}
                 onRefresh={loadContents}
                 onNotify={setNotice}
               />
@@ -456,11 +540,14 @@ export function App() {
                 orgId={orgId}
                 currentUserId={auth.user?.userId}
                 contents={contents}
+                page={contentPage}
+                hasMore={contentHasMore}
                 loading={loadingData}
                 canSubmitAny={canSubmitAny}
                 canSubmitOwn={canSubmitOwn}
                 canReview={canReview}
                 canPublish={canPublish}
+                onPageChange={handleContentPageChange}
                 onRefresh={loadContents}
                 onNotify={setNotice}
               />
@@ -487,10 +574,12 @@ export function App() {
                 <AuditPage
                   key={orgId}
                   logs={logs}
+                  query={auditQuery}
                   page={auditPage}
-                  pageSize={AUDIT_PAGE_SIZE}
+                  hasMore={auditHasMore}
                   loading={loadingData}
-                  onPageChange={setAuditPage}
+                  onQueryChange={handleAuditQueryChange}
+                  onPageChange={handleAuditPageChange}
                   onRefresh={loadAuditLogs}
                 />
               ) : (

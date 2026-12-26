@@ -1,11 +1,12 @@
 import { Elysia, t } from 'elysia';
-import { and, eq, isNotNull, sql } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { db } from '../../db';
-import { auditLogs, contentRevisions, contents, mediaAssets } from '../../db/schema';
+import { apiKeys, auditLogs, mediaAssets, publishedContentMedia } from '../../db/schema';
 import { withTenantContext } from '../../db/tenant-context';
 import { resolveAuthContext } from '../../middleware/auth';
 import { hasPermission } from '../rbac/policy';
 import { resolvePublicTenant } from '../seo/routes';
+import { shouldTouchApiKey } from '../seo/cache';
 import { MAX_UPLOAD_BYTES, validateMediaUpload } from './validator';
 import { deleteMediaObject, readMediaObject, storeMediaObject } from './storage';
 
@@ -137,6 +138,7 @@ export const mediaRoutes = new Elysia({ prefix: '/api/v1/media' })
     async ({ params, query, cookie, headers, set }) => {
       const requestId = crypto.randomUUID();
       let targetOrgId: string | null = null;
+      let publicApiKeyId: string | null = null;
 
       const ctx = await resolveAuthContext(cookie, headers);
       if (ctx) {
@@ -160,9 +162,17 @@ export const mediaRoutes = new Elysia({ prefix: '/api/v1/media' })
           };
         }
         targetOrgId = publicTenant.orgId;
+        publicApiKeyId = publicTenant.apiKeyId;
       }
 
       const asset = await withTenantContext(db, targetOrgId, async (tx) => {
+        if (publicApiKeyId && (await shouldTouchApiKey(publicApiKeyId))) {
+          await tx
+            .update(apiKeys)
+            .set({ lastUsedAt: new Date() })
+            .where(and(eq(apiKeys.id, publicApiKeyId), eq(apiKeys.organizationId, targetOrgId)));
+        }
+
         const [row] = await tx
           .select()
           .from(mediaAssets)
@@ -173,27 +183,15 @@ export const mediaRoutes = new Elysia({ prefix: '/api/v1/media' })
         if (!row) return null;
 
         // Public / API-key callers may ONLY read media referenced in a live published revision.
-        // Uses JSONB containment (@>) backed by GIN (jsonb_path_ops) instead of ::text LIKE full scans.
+        // Backed by B-tree index idx_pub_content_media_org_media (O(log n)).
         if (!ctx) {
-          const blockProbe = JSON.stringify({
-            blocks: [{ type: 'image', data: { mediaId: row.id } }],
-          });
           const [publishedRef] = await tx
-            .select({ id: contents.id })
-            .from(contents)
-            .innerJoin(contentRevisions, eq(contents.publishedRevisionId, contentRevisions.id))
+            .select({ mediaId: publishedContentMedia.mediaId })
+            .from(publishedContentMedia)
             .where(
               and(
-                eq(contents.organizationId, targetOrgId),
-                isNotNull(contents.publishedRevisionId),
-                sql`(
-                  ${contentRevisions.documentJson} @> ${blockProbe}::jsonb
-                  OR EXISTS (
-                    SELECT 1
-                    FROM jsonb_each(COALESCE(${contentRevisions.metadataJson} -> 'localizations', '{}'::jsonb)) AS loc
-                    WHERE (loc.value -> 'document') @> ${blockProbe}::jsonb
-                  )
-                )`
+                eq(publishedContentMedia.organizationId, targetOrgId),
+                eq(publishedContentMedia.mediaId, row.id)
               )
             )
             .limit(1);

@@ -16,6 +16,7 @@ import {
   getCachedJson,
   invalidatePublicThemeCache,
   setCachedJson,
+  shouldTouchApiKey,
 } from '../seo/cache';
 import { hasPermission } from '../rbac/policy';
 
@@ -158,12 +159,23 @@ export const uiSettingsRoutes = new Elysia({ prefix: '/api/v1' })
       const themeCacheKey = buildThemeCacheKey(tenant.orgId);
       const cachedTheme = await getCachedJson<UiThemeSettings>(tenant.orgId, themeCacheKey);
       if (cachedTheme) {
+        if (tenant.apiKeyId) {
+          void shouldTouchApiKey(tenant.apiKeyId).then((touch) => {
+            if (!touch) return;
+            return withTenantContext(db, tenant.orgId, (tx) =>
+              tx
+                .update(apiKeys)
+                .set({ lastUsedAt: new Date() })
+                .where(and(eq(apiKeys.id, tenant.apiKeyId!), eq(apiKeys.organizationId, tenant.orgId)))
+            ).catch(() => {});
+          });
+        }
         set.headers['x-cache'] = 'HIT';
         return { success: true as const, data: cachedTheme, meta: { requestId } };
       }
 
       const row = await withTenantContext(db, tenant.orgId, async (tx) => {
-        if (tenant.apiKeyId) {
+        if (tenant.apiKeyId && (await shouldTouchApiKey(tenant.apiKeyId))) {
           await tx
             .update(apiKeys)
             .set({ lastUsedAt: new Date() })

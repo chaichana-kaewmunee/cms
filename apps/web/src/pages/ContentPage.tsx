@@ -5,15 +5,18 @@ import { StatusBadge } from '../components/StatusBadge';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { ContentPreviewModal } from '../components/ContentPreviewModal';
 import type { NoticeMessage } from '../components/AlertBanner';
-import { cmsApi, type ContentSummary } from '../services/api';
+import { cmsApi, type ContentStatusCounts, type ContentSummary } from '../services/api';
 
 interface ContentPageProps {
   orgId: string;
   currentUserId?: string;
   contentTypeId: string | null;
   contents: ContentSummary[];
+  counts: ContentStatusCounts | null;
+  search: string;
+  statusFilter: string;
   page: number;
-  pageSize: number;
+  hasMore: boolean;
   loading: boolean;
   canCreateContent: boolean;
   canUpdateAny: boolean;
@@ -21,6 +24,8 @@ interface ContentPageProps {
   canDeleteAny: boolean;
   canDeleteOwn: boolean;
   showStats?: boolean;
+  onSearchChange: (q: string) => void;
+  onStatusFilterChange: (status: string) => void;
   onPageChange: (nextPage: number) => void;
   onRefresh: () => Promise<void>;
   onNotify: (notice: NoticeMessage) => void;
@@ -41,8 +46,11 @@ export function ContentPage({
   currentUserId,
   contentTypeId,
   contents,
+  counts,
+  search,
+  statusFilter,
   page,
-  pageSize,
+  hasMore,
   loading,
   canCreateContent,
   canUpdateAny,
@@ -50,6 +58,8 @@ export function ContentPage({
   canDeleteAny,
   canDeleteOwn,
   showStats = true,
+  onSearchChange,
+  onStatusFilterChange,
   onPageChange,
   onRefresh,
   onNotify,
@@ -65,8 +75,6 @@ export function ContentPage({
   } | null>(null);
   const [saving, setSaving] = useState(false);
   const [loadingEditId, setLoadingEditId] = useState<string | null>(null);
-  const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState('all');
 
   const [deleteTarget, setDeleteTarget] = useState<ContentSummary | null>(null);
   const [deleting, setDeleting] = useState(false);
@@ -79,6 +87,7 @@ export function ContentPage({
   } | null>(null);
 
   const stats = useMemo(() => {
+    if (counts) return counts;
     let published = 0;
     let inReview = 0;
     let drafts = 0;
@@ -88,16 +97,10 @@ export function ContentPage({
       else drafts++;
     }
     return { total: contents.length, published, inReview, drafts };
-  }, [contents]);
+  }, [contents, counts]);
 
-  const filteredContents = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return contents.filter((c) => {
-      const matchesQuery = !q || c.slug.toLowerCase().includes(q);
-      const matchesStatus = statusFilter === 'all' || c.status === statusFilter;
-      return matchesQuery && matchesStatus;
-    });
-  }, [contents, search, statusFilter]);
+  const filteredContents = contents;
+  const hasActiveFilter = search.trim().length > 0 || statusFilter !== 'all';
 
   const handleOpenEdit = async (item: ContentSummary, targetLocale?: string) => {
     setLoadingEditId(item.id);
@@ -341,7 +344,7 @@ export function ContentPage({
               type="search"
               className="cms-input"
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              onChange={(e) => onSearchChange(e.target.value)}
               placeholder="Search by slug..."
             />
           </div>
@@ -355,7 +358,7 @@ export function ContentPage({
               className="cms-select"
               style={{ width: 'auto' }}
               value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
+              onChange={(e) => onStatusFilterChange(e.target.value)}
             >
               <option value="all">All statuses</option>
               <option value="draft">Draft</option>
@@ -374,14 +377,14 @@ export function ContentPage({
         ) : filteredContents.length === 0 ? (
           <div className="cms-empty-state">
             <p className="cms-empty-title">
-              {contents.length === 0 ? 'No content items yet' : 'No matching content'}
+              {!hasActiveFilter ? 'No content items yet' : 'No matching content'}
             </p>
             <p className="cms-empty-desc">
-              {contents.length === 0
+              {!hasActiveFilter
                 ? 'Start by creating your first structured document for this organization.'
                 : 'Try adjusting your search query or status filter.'}
             </p>
-            {contents.length === 0 && canCreateContent ? (
+            {!hasActiveFilter && canCreateContent ? (
               <button
                 type="button"
                 className="cms-btn cms-btn-primary"
@@ -390,13 +393,13 @@ export function ContentPage({
               >
                 Create first content
               </button>
-            ) : contents.length > 0 ? (
+            ) : hasActiveFilter ? (
               <button
                 type="button"
                 className="cms-btn"
                 onClick={() => {
-                  setSearch('');
-                  setStatusFilter('all');
+                  onSearchChange('');
+                  onStatusFilterChange('all');
                 }}
               >
                 Clear filters
@@ -476,7 +479,7 @@ export function ContentPage({
           </div>
         )}
 
-        {(page > 0 || contents.length >= pageSize) && (
+        {(page > 0 || hasMore) && (
           <div
             className="cms-toolbar"
             style={{ borderTop: '1px solid var(--border-subtle)', borderBottom: 'none' }}
@@ -494,7 +497,7 @@ export function ContentPage({
               <button
                 type="button"
                 className="cms-btn cms-btn-sm"
-                disabled={loading || contents.length < pageSize}
+                disabled={loading || !hasMore}
                 onClick={() => onPageChange(page + 1)}
               >
                 Next

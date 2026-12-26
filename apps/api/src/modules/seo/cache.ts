@@ -1,10 +1,12 @@
+import { getSharedRedisClient } from '../../redis/client';
+
 export interface CacheStore {
   get(key: string): Promise<string | null>;
   setex(key: string, ttlSeconds: number, value: string): Promise<void>;
   del(key: string): Promise<void>;
 }
 
-const redisClient = process.env.REDIS_URL ? new Bun.RedisClient(process.env.REDIS_URL) : null;
+const redisClient = getSharedRedisClient();
 
 const defaultStore: CacheStore | null = redisClient
   ? {
@@ -101,11 +103,37 @@ export async function invalidatePublicThemeCache(
   orgId: string,
   store: CacheStore | null = defaultStore
 ): Promise<void> {
-  if (!store) return;
-  try {
-    const version = await getTenantCacheVersion(orgId, store);
-    await store.del(`${buildThemeCacheKey(orgId)}:v${version}`);
-  } catch {
-    // Fail open
+  // Bump the tenant cache version atomically instead of DEL to eliminate
+  // the read-miss / write-stale race window under concurrent GET /public/theme requests.
+  await invalidatePublicTenantCache(orgId, store);
+}
+
+const apiKeyTouchMemory = new Map<string, number>();
+
+/**
+ * Throttles api_keys.last_used_at updates to at most once per 60s per key
+ * so cache HITs and media reads still record usage without hot-row DB contention.
+ */
+export async function shouldTouchApiKey(
+  apiKeyId: string,
+  ttlSeconds = 60,
+  store: CacheStore | null = defaultStore
+): Promise<boolean> {
+  const key = `cms:apikey:touch:${apiKeyId}`;
+  if (store) {
+    try {
+      const existing = await store.get(key);
+      if (existing) return false;
+      await store.setex(key, ttlSeconds, '1');
+      return true;
+    } catch {
+      // Fall through to in-memory throttle
+    }
   }
+  const now = Date.now();
+  const prev = apiKeyTouchMemory.get(apiKeyId) ?? 0;
+  if (now - prev < ttlSeconds * 1000) return false;
+  if (apiKeyTouchMemory.size > 10_000) apiKeyTouchMemory.clear();
+  apiKeyTouchMemory.set(apiKeyId, now);
+  return true;
 }

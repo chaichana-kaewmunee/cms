@@ -24,13 +24,25 @@ describe('Workflow State Machine', () => {
     expect(res).toEqual({ ok: true, nextStatus: 'in_review' });
   });
 
-  test('author cannot approve own content (separation of duties)', () => {
+  test('editor cannot approve own content (separation of duties)', () => {
     const editor = makeCtx('editor-1', 'editor');
     const res = evaluateWorkflowTransition({
       ctx: editor,
       action: 'approve',
       currentStatus: 'in_review',
       contentAuthorId: 'editor-1',
+    });
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.code).toBe('FORBIDDEN');
+  });
+
+  test('author cannot approve any content (RBAC)', () => {
+    const author = makeCtx('author-1', 'author');
+    const res = evaluateWorkflowTransition({
+      ctx: author,
+      action: 'approve',
+      currentStatus: 'in_review',
+      contentAuthorId: 'author-2',
     });
     expect(res.ok).toBe(false);
     if (!res.ok) expect(res.code).toBe('FORBIDDEN');

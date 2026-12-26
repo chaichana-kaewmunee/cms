@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, lt, or } from 'drizzle-orm';
+import { and, asc, count, desc, eq, ilike, inArray, lt, or, type SQL } from 'drizzle-orm';
 import { validateBlockDocument, type BlockDocument } from '@secure-cms/shared';
 import { type Database } from '../../db';
 import { withTenantContext } from '../../db/tenant-context';
@@ -43,11 +43,21 @@ export interface ListContentsOptions {
   limit?: number;
   offset?: number;
   cursor?: string;
+  q?: string;
+  status?: string;
+}
+
+export interface ContentStatusCounts {
+  total: number;
+  published: number;
+  inReview: number;
+  drafts: number;
 }
 
 export interface ListContentsMeta {
   hasMore: boolean;
   nextCursor: string | null;
+  counts: ContentStatusCounts;
 }
 
 export type ServiceResult<T> =
@@ -137,36 +147,67 @@ export class ContentService {
       return { ok: false, code: 'VALIDATION_ERROR', message: 'Invalid pagination cursor' };
     }
     const offset = decoded ? 0 : Math.max(options.offset ?? 0, 0);
+    const trimmedQ = options.q?.trim();
+    const validStatuses = new Set(['draft', 'in_review', 'changes_requested', 'approved', 'published']);
+    const statusFilter =
+      options.status && options.status !== 'all' && validStatuses.has(options.status)
+        ? options.status
+        : null;
 
-    const rows = await withTenantContext(this.db, ctx.organizationId, (tx) => {
-      const baseWhere = decoded
-        ? and(
-            eq(contents.organizationId, ctx.organizationId),
-            or(
-              lt(contents.updatedAt, new Date(decoded.timestamp)),
-              and(
-                eq(contents.updatedAt, new Date(decoded.timestamp)),
-                lt(contents.id, decoded.id)
-              )
+    const { rows, statusCounts } = await withTenantContext(this.db, ctx.organizationId, async (tx) => {
+      const conditions: SQL[] = [eq(contents.organizationId, ctx.organizationId)];
+      if (statusFilter) {
+        conditions.push(eq(contents.status, statusFilter));
+      }
+      if (trimmedQ) {
+        const escaped = trimmedQ.replace(/[%_\\]/g, '\\$&');
+        conditions.push(ilike(contents.slug, `%${escaped}%`));
+      }
+      if (decoded) {
+        conditions.push(
+          or(
+            lt(contents.updatedAt, new Date(decoded.timestamp)),
+            and(
+              eq(contents.updatedAt, new Date(decoded.timestamp)),
+              lt(contents.id, decoded.id)
             )
-          )
-        : eq(contents.organizationId, ctx.organizationId);
+          )!
+        );
+      }
 
-      return tx
-        .select()
-        .from(contents)
-        .where(baseWhere)
-        .orderBy(desc(contents.updatedAt), desc(contents.id))
-        .limit(limit + 1)
-        .offset(offset);
+      const [items, grouped] = await Promise.all([
+        tx
+          .select()
+          .from(contents)
+          .where(and(...conditions))
+          .orderBy(desc(contents.updatedAt), desc(contents.id))
+          .limit(limit + 1)
+          .offset(offset),
+        tx
+          .select({ status: contents.status, total: count() })
+          .from(contents)
+          .where(eq(contents.organizationId, ctx.organizationId))
+          .groupBy(contents.status),
+      ]);
+
+      return { rows: items, statusCounts: grouped };
     });
+
+    const counts: ContentStatusCounts = { total: 0, published: 0, inReview: 0, drafts: 0 };
+    for (const g of statusCounts) {
+      const n = Number(g.total ?? 0);
+      counts.total += n;
+      if (g.status === 'published') counts.published += n;
+      else if (g.status === 'in_review' || g.status === 'approved') counts.inReview += n;
+      else counts.drafts += n;
+    }
 
     const hasMore = rows.length > limit;
     const items = hasMore ? rows.slice(0, limit) : rows;
     const last = items[items.length - 1];
     const nextCursor = hasMore && last ? encodeCursor(last.updatedAt, last.id) : null;
 
-    return { ok: true, data: items, meta: { hasMore, nextCursor } };
+    return { ok: true, data: items, meta: { hasMore, nextCursor, counts } };
   }
 
   private validateLocaleAndSeo(

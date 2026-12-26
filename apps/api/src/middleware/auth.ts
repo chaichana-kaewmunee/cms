@@ -3,6 +3,7 @@ import { db } from '../db';
 import {
   memberRoles,
   organizationMembers,
+  organizations,
   permissions,
   rolePermissions,
   sessions,
@@ -89,8 +90,13 @@ export async function resolveAuthContext(
 
   const memberPermissions = await withTenantContext(db, orgId, async (tx) => {
     const [member] = await tx
-      .select({ id: organizationMembers.id, status: organizationMembers.status })
+      .select({
+        id: organizationMembers.id,
+        status: organizationMembers.status,
+        orgStatus: organizations.status,
+      })
       .from(organizationMembers)
+      .innerJoin(organizations, eq(organizationMembers.organizationId, organizations.id))
       .where(
         and(
           eq(organizationMembers.organizationId, orgId),
@@ -99,7 +105,7 @@ export async function resolveAuthContext(
       )
       .limit(1);
 
-    if (!member || member.status !== 'active') {
+    if (!member || member.status !== 'active' || member.orgStatus !== 'active') {
       return null;
     }
 

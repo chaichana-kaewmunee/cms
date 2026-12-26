@@ -4,7 +4,7 @@ DECLARE
     'organization_members', 'roles', 'member_roles', 'role_permissions',
     'content_types', 'contents', 'content_revisions', 'audit_logs',
     'api_keys', 'locales', 'content_localizations', 'seo_metadata',
-    'media_assets', 'webhook_endpoints', 'webhook_deliveries',
+    'media_assets', 'published_content_media', 'webhook_endpoints', 'webhook_deliveries',
     'organization_ui_settings'
   ];
   tbl TEXT;

@@ -230,4 +230,19 @@ describe('Security Hardening', () => {
       }
     }
   });
+
+  test('SEC-02: error responses (404/422) still include security headers and Vary: Origin', async () => {
+    const app = createApp();
+    const notFoundRes = await app.handle(new Request('http://localhost/api/v1/does-not-exist'));
+    expect(notFoundRes.status).toBe(404);
+    expect(notFoundRes.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(notFoundRes.headers.get('x-frame-options')).toBe('DENY');
+    expect(notFoundRes.headers.get('content-security-policy')).toContain("default-src 'self'");
+    expect(notFoundRes.headers.get('vary')).toBe('Origin');
+
+    const validationRes = await app.handle(new Request('http://localhost/api/v1/contents/not-a-uuid'));
+    expect(validationRes.status).toBe(422);
+    expect(validationRes.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(validationRes.headers.get('vary')).toBe('Origin');
+  });
 });

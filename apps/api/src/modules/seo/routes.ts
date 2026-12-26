@@ -7,6 +7,7 @@ import {
   contentLocalizations,
   contentRevisions,
   contents,
+  organizations,
   seoMetadata,
 } from '../../db/schema';
 import { buildSitemapXml, isValidLocaleCode } from './validator';
@@ -17,7 +18,24 @@ import {
   buildSitemapCacheKey,
   getCachedJson,
   setCachedJson,
+  shouldTouchApiKey,
 } from './cache';
+
+async function touchApiKeyIfNeeded(orgId: string, apiKeyId: string | null): Promise<void> {
+  if (!apiKeyId) return;
+  const shouldTouch = await shouldTouchApiKey(apiKeyId);
+  if (!shouldTouch) return;
+  try {
+    await withTenantContext(db, orgId, async (tx) => {
+      await tx
+        .update(apiKeys)
+        .set({ lastUsedAt: new Date() })
+        .where(and(eq(apiKeys.id, apiKeyId), eq(apiKeys.organizationId, orgId)));
+    });
+  } catch {
+    // Non-fatal telemetry update
+  }
+}
 
 export async function resolvePublicTenant(
   headers: Record<string, string | undefined>,
@@ -79,6 +97,20 @@ export async function resolvePublicTenant(
     };
   }
 
+  const [org] = await db
+    .select({ status: organizations.status })
+    .from(organizations)
+    .where(eq(organizations.id, orgId))
+    .limit(1);
+  if (!org || org.status !== 'active') {
+    return {
+      ok: false,
+      status: 403,
+      code: 'FORBIDDEN',
+      message: 'Organization is not active',
+    };
+  }
+
   return { ok: true, orgId, apiKeyId: null };
 }
 
@@ -113,12 +145,13 @@ export const publicSeoRoutes = new Elysia({ prefix: '/api/v1/public' })
         document: unknown;
       }>(tenant.orgId, cacheKey);
       if (cached) {
+        void touchApiKeyIfNeeded(tenant.orgId, tenant.apiKeyId);
         set.headers['x-cache'] = 'HIT';
         return { success: true as const, data: cached, meta: { requestId } };
       }
 
       const result = await withTenantContext(db, tenant.orgId, async (tx) => {
-        if (tenant.apiKeyId) {
+        if (tenant.apiKeyId && (await shouldTouchApiKey(tenant.apiKeyId))) {
           await tx
             .update(apiKeys)
             .set({ lastUsedAt: new Date() })
@@ -200,6 +233,7 @@ export const publicSeoRoutes = new Elysia({ prefix: '/api/v1/public' })
       const sitemapCacheKey = buildSitemapCacheKey(tenant.orgId);
       const cachedXml = await getCachedJson<string>(tenant.orgId, sitemapCacheKey);
       if (cachedXml !== null) {
+        void touchApiKeyIfNeeded(tenant.orgId, tenant.apiKeyId);
         set.headers['content-type'] = 'application/xml; charset=utf-8';
         set.headers['x-cache'] = 'HIT';
         return cachedXml;
@@ -207,7 +241,7 @@ export const publicSeoRoutes = new Elysia({ prefix: '/api/v1/public' })
 
       const baseUrl = process.env.PUBLIC_BASE_URL ?? 'https://example.com';
       const published = await withTenantContext(db, tenant.orgId, async (tx) => {
-        if (tenant.apiKeyId) {
+        if (tenant.apiKeyId && (await shouldTouchApiKey(tenant.apiKeyId))) {
           await tx
             .update(apiKeys)
             .set({ lastUsedAt: new Date() })

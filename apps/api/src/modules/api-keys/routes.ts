@@ -38,6 +38,8 @@ export const apiKeyRoutes = new Elysia({ prefix: '/api/v1/api-keys' })
             name: apiKeys.name,
             keyPrefix: apiKeys.keyPrefix,
             scopesJson: apiKeys.scopesJson,
+            expiresAt: apiKeys.expiresAt,
+            lastUsedAt: apiKeys.lastUsedAt,
             revokedAt: apiKeys.revokedAt,
             createdAt: apiKeys.createdAt,
           })
@@ -64,9 +66,15 @@ export const apiKeyRoutes = new Elysia({ prefix: '/api/v1/api-keys' })
         };
       }
 
+      let expiresAt: Date | undefined;
+      if (body.expiresInDays !== undefined) {
+        expiresAt = new Date(Date.now() + body.expiresInDays * 86_400_000);
+      }
+
       const res = await apiKeyService.create(ctx, {
         name: body.name,
         scopes: body.scopes,
+        expiresAt,
       });
 
       if (!res.ok) {
@@ -88,6 +96,7 @@ export const apiKeyRoutes = new Elysia({ prefix: '/api/v1/api-keys' })
         scopes: t.Array(t.Union([t.Literal('content:read'), t.Literal('content:write')]), {
           minItems: 1,
         }),
+        expiresInDays: t.Optional(t.Integer({ minimum: 1, maximum: 3650 })),
       }),
     }
   )
