@@ -58,7 +58,7 @@ jobs:
           DATABASE_URL="$OWNER_DATABASE_URL" bun --cwd apps/api node_modules/drizzle-kit/bin.cjs migrate
           PGPASSWORD=cms_owner_password psql -v ON_ERROR_STOP=1 -h localhost -p 5433 -U cms_owner -d secure_cms -f apps/api/src/db/verify-security.sql
           PGPASSWORD="$CMS_APP_DB_PASSWORD" psql -v ON_ERROR_STOP=1 -h localhost -p 5433 -U cms_app -d secure_cms -c "DO \$\$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = current_user AND current_user = 'cms_app' AND NOT rolsuper AND NOT rolbypassrls) THEN RAISE EXCEPTION 'cms_app verification failed'; END IF; END \$\$;"
-          bun run apps/api/src/db/seed.ts
+          DATABASE_URL="$OWNER_DATABASE_URL" bun run apps/api/src/db/seed.ts
       - name: Run unit and PostgreSQL RLS integration tests
         env:
           RUN_DB_INTEGRATION: '1'
